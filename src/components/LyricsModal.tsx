@@ -27,60 +27,71 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
   const activeLineIndex = findActiveLyricIndex(currentTrack, currentTime);
 
   return (
-    <div className="animate-modal-pop fixed inset-0 md:absolute bg-[#111e18]/96 backdrop-blur-2xl z-[70] md:z-40 flex flex-col p-4 sm:p-8 pb-12 overflow-y-auto select-none transition-all">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Lyrics for ${currentTrack.title}`}
+      className="animate-modal-pop fixed inset-0 md:absolute bg-[#0D1113]/98 backdrop-blur-md z-[65] md:z-40 flex flex-col p-4 sm:p-8 pb-12 overflow-y-auto select-none"
+    >
       {/* Top Header */}
-      <div className="flex items-center justify-between max-w-4xl w-full mx-auto pb-4 sm:pb-6 border-b border-white/10 shrink-0 gap-3">
+      <div className="flex items-center justify-between max-w-4xl w-full mx-auto pb-4 sm:pb-5 border-b border-white/[0.08] shrink-0 gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <Mic2 className="w-5 h-5 sm:w-6 sm:h-6 text-[#1ed760] shrink-0" />
+          <div className="w-9 h-9 rounded-lg bg-[#181E21] border border-white/[0.08] flex items-center justify-center shrink-0">
+            <Mic2 className="w-4.5 h-4.5 text-[#48D990]" />
+          </div>
           <div className="min-w-0">
-            <h2 className="text-lg sm:text-xl font-bold text-white truncate">{currentTrack.title}</h2>
-            <p className="text-xs sm:text-sm text-white/60 truncate">{currentTrack.artist}</p>
+            <h2 className="text-base sm:text-lg font-bold text-[#F5F6F5] truncate tracking-tight">
+              {currentTrack.title}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#A5ADB0] truncate">{currentTrack.artist}</p>
           </div>
         </div>
         <button
+          type="button"
           onClick={onClose}
           aria-label="Close lyrics"
-          className="p-2 hover:bg-white/10 rounded-full text-white/70 hover:text-white transition-colors cursor-pointer shrink-0"
+          className="p-2 bg-[#181E21] hover:bg-[#20272A] border border-white/[0.08] rounded-full text-[#A5ADB0] hover:text-[#F5F6F5] transition-colors cursor-pointer shrink-0"
         >
-          <X className="w-6 h-6" />
+          <X className="w-5 h-5" />
         </button>
       </div>
 
       {/* Lyrics lines */}
       {!hasLyrics ? (
         <div className="max-w-3xl w-full mx-auto py-24 flex-1 flex flex-col items-center justify-center text-center space-y-2">
-          <p className="text-2xl font-bold text-white/80">
-            Looks like we don't have the lyrics for this song yet.
+          <p className="text-xl font-bold text-[#F5F6F5]">
+            Lyrics unavailable for this song yet
           </p>
-          <p className="text-sm text-white/50">
-            Enjoy the lossless audio stream in the meantime!
+          <p className="text-sm text-[#747F83]">
+            Enjoy the stream while we expand synced lyrics coverage.
           </p>
         </div>
       ) : syncedLines && syncedLines.length > 0 ? (
-        <div className="max-w-3xl w-full mx-auto py-12 space-y-5 flex-1">
+        <div className="max-w-3xl w-full mx-auto py-10 space-y-3 flex-1">
           {syncedLines.map((line, idx) => {
             const isActive = idx === activeLineIndex;
             const isPassed = idx < activeLineIndex;
 
             return (
-              <p
+              <button
+                type="button"
                 key={`${line.timeSec}-${idx}`}
                 onClick={() => onSeek(line.timeSec)}
-                className={`text-2xl sm:text-3xl md:text-4xl font-black tracking-tight transition-all duration-300 cursor-pointer ${
+                className={`w-full text-left text-xl sm:text-2xl md:text-3xl font-bold tracking-tight transition-colors duration-200 cursor-pointer rounded-xl px-3 py-1.5 ${
                   isActive
-                    ? 'text-white scale-102 translate-x-2'
+                    ? 'text-[#48D990] bg-[#181E21]'
                     : isPassed
-                    ? 'text-white/60 hover:text-white/80'
-                    : 'text-white/25 hover:text-white/50'
+                    ? 'text-[#A5ADB0] hover:text-[#F5F6F5]'
+                    : 'text-[#747F83] hover:text-[#A5ADB0]'
                 }`}
               >
                 {line.text}
-              </p>
+              </button>
             );
           })}
         </div>
       ) : (
-        <div className="max-w-3xl w-full mx-auto py-12 space-y-6 flex-1">
+        <div className="max-w-3xl w-full mx-auto py-10 space-y-4 flex-1">
           {plainLines!.map((line, idx) => {
             const isActive = idx === activeLineIndex;
             const isPassed = idx < activeLineIndex;
@@ -88,12 +99,12 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
             return (
               <p
                 key={idx}
-                className={`text-2xl sm:text-3xl md:text-4xl font-black tracking-tight transition-all duration-300 cursor-pointer ${
+                className={`text-xl sm:text-2xl md:text-3xl font-bold tracking-tight transition-colors duration-200 ${
                   isActive
-                    ? 'text-white scale-102 translate-x-2'
+                    ? 'text-[#48D990]'
                     : isPassed
-                    ? 'text-white/60'
-                    : 'text-white/25 hover:text-white/40'
+                    ? 'text-[#A5ADB0]'
+                    : 'text-[#747F83]'
                 }`}
               >
                 {line}

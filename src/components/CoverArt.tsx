@@ -33,7 +33,8 @@ export const CoverArt: React.FC<CoverArtProps> = ({
       src={imgSrc}
       alt={alt}
       onError={handleError}
-      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
       className={className}
     />
   );

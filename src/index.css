@@ -1,22 +1,47 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+  --bg-app: #0D1113;
+  --bg-sidebar: #101719;
+  --bg-surface: #181E21;
+  --bg-surface-elevated: #20272A;
+  --bg-player: #0F1518;
+  --text-primary: #F5F6F5;
+  --text-secondary: #A5ADB0;
+  --text-muted: #747F83;
+  --accent: #48D990;
+  --accent-hover: #65E4A4;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 @layer base {
-  :root {
-    color-scheme: dark;
-  }
+  html,
   body {
-    background-color: #000000;
-    color: #ffffff;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     user-select: none;
     overflow: hidden;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
-/* Custom Spotify scrollbars */
+/* Subtle dark scrollbars */
 ::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -24,43 +49,36 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: hsla(0, 0%, 100%, 0.25);
-  border-radius: 6px;
-  border: 3px solid transparent;
-  background-clip: padding-box;
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: hsla(0, 0%, 100%, 0.45);
+  background-color: rgba(255, 255, 255, 0.28);
 }
 
-/* Custom range input styling for player sliders */
 input[type="range"] {
-  accent-color: #1ed760;
+  accent-color: var(--accent);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes eqBounce {
   0%, 100% {
-    transform: scaleY(0.25);
+    transform: scaleY(0.28);
   }
   50% {
     transform: scaleY(1);
   }
 }
 
-@keyframes ambientDrift {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(16px, -12px, 0) scale(1.06);
-  }
-}
-
-@keyframes fadeSlideUp {
+@keyframes modalPopIn {
   from {
-    opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.992);
+    opacity: 0.88;
+    transform: translate3d(0, 6px, 0) scale(0.985);
   }
   to {
     opacity: 1;
@@ -68,10 +86,10 @@ input[type="range"] {
   }
 }
 
-@keyframes drawerSlideLeft {
+@keyframes drawerSlideRight {
   from {
     opacity: 0;
-    transform: translate3d(-24px, 0, 0);
+    transform: translate3d(20px, 0, 0);
   }
   to {
     opacity: 1;
@@ -79,10 +97,10 @@ input[type="range"] {
   }
 }
 
-@keyframes drawerSlideRight {
+@keyframes drawerSlideLeft {
   from {
     opacity: 0;
-    transform: translate3d(24px, 0, 0);
+    transform: translate3d(-20px, 0, 0);
   }
   to {
     opacity: 1;
@@ -93,260 +111,49 @@ input[type="range"] {
 @keyframes drawerSlideUp {
   from {
     opacity: 0;
-    transform: translate3d(0, 32px, 0) scale(0.985);
+    transform: translate3d(0, 20px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes modalPopIn {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .animate-eq-1 {
   transform-origin: bottom;
-  will-change: transform;
   animation: eqBounce 0.72s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 
 .animate-eq-2 {
   transform-origin: bottom;
-  will-change: transform;
   animation: eqBounce 0.58s cubic-bezier(0.45, 0, 0.55, 1) 0.18s infinite;
 }
 
 .animate-eq-3 {
   transform-origin: bottom;
-  will-change: transform;
   animation: eqBounce 0.82s cubic-bezier(0.45, 0, 0.55, 1) 0.34s infinite;
 }
 
-.animate-ambient-drift {
-  will-change: transform;
-  animation: ambientDrift 12s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-}
-
-.animate-fade-up {
-  animation: fadeSlideUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.animate-drawer-left {
-  animation: drawerSlideLeft 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+.animate-modal-pop {
+  animation: modalPopIn 130ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-drawer-right {
-  animation: drawerSlideRight 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: drawerSlideRight 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-drawer-left {
+  animation: drawerSlideLeft 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-drawer-up {
-  animation: drawerSlideUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: drawerSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.animate-modal-pop {
-  animation: modalPopIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Silky GPU-composited shutter glide for desktop Your Library box (no box-shadow paint animation) */
-.shutter-panel {
-  transition:
-    width 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: width;
-  contain: layout style paint;
-}
-
-/* Mouse-following radial cursor spotlight on interactive cards & tiles */
-.hover-spotlight {
-  position: relative;
-  overflow: hidden;
-}
-
-.hover-spotlight::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    260px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(30, 215, 96, 0.14),
-    rgba(255, 255, 255, 0.05) 44%,
-    transparent 74%
-  );
-  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity;
-  z-index: 1;
-}
-
-.hover-spotlight:hover::after {
-  opacity: 1;
-}
-
-/* Smooth GPU-composited card elevation on hover (no box-shadow paint interpolation) */
-.card-hover-lift {
-  transition:
-    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-  contain: layout style paint;
-}
-
-.card-hover-lift:hover {
-  transform: translate3d(0, -4px, 0);
-}
-
-.card-hover-lift:active {
-  transform: translate3d(0, -1px, 0) scale3d(0.985, 0.985, 1);
-}
-
-/* Home button tactile spring, orbiting ring & click ripple (pure transform/opacity) */
-@keyframes homeRingOrbit {
-  from {
-    transform: translate3d(-50%, -50%, 0) rotate(0deg);
-  }
-  to {
-    transform: translate3d(-50%, -50%, 0) rotate(360deg);
-  }
-}
-
-@keyframes homeIconPop {
-  0% {
-    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
-  }
-  38% {
-    transform: translate3d(0, -2px, 0) scale3d(1.22, 1.22, 1) rotate(-6deg);
-  }
-  70% {
-    transform: translate3d(0, 0.5px, 0) scale3d(0.95, 0.95, 1) rotate(2deg);
-  }
-  100% {
-    transform: translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(0deg);
-  }
-}
-
-@keyframes homeClickRipple {
-  0% {
-    transform: scale3d(0.72, 0.72, 1);
-    opacity: 0.72;
-  }
-  100% {
-    transform: scale3d(1.52, 1.52, 1);
-    opacity: 0;
-  }
-}
-
-.animate-home-orbit {
-  animation: homeRingOrbit 6s linear infinite;
-  will-change: transform;
-}
-
-.animate-home-pop {
-  animation: homeIconPop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform;
-}
-
-.animate-home-ripple {
-  animation: homeClickRipple 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: transform, opacity;
-}
-
-/* Search bar outline Liquid Metal flow & glass sheen (pure GPU translate3d + rotate) */
-@keyframes searchLiquidFlowCW {
-  from {
-    transform: translate3d(-50%, -50%, 0) rotate(0deg) scale3d(1.06, 0.94, 1);
-  }
-  50% {
-    transform: translate3d(-50%, -50%, 0) rotate(180deg) scale3d(0.96, 1.06, 1);
-  }
-  to {
-    transform: translate3d(-50%, -50%, 0) rotate(360deg) scale3d(1.06, 0.94, 1);
-  }
-}
-
-@keyframes searchLiquidFlowCCW {
-  from {
-    transform: translate3d(-50%, -50%, 0) rotate(360deg) scale3d(0.95, 1.05, 1);
-  }
-  50% {
-    transform: translate3d(-50%, -50%, 0) rotate(180deg) scale3d(1.05, 0.95, 1);
-  }
-  to {
-    transform: translate3d(-50%, -50%, 0) rotate(0deg) scale3d(0.95, 1.05, 1);
-  }
-}
-
-@keyframes searchSheen {
-  0%, 58% {
-    transform: translate3d(-140%, 0, 0) skewX(-20deg);
-    opacity: 0;
-  }
-  68% {
-    opacity: 0.75;
-  }
-  88% {
-    transform: translate3d(280%, 0, 0) skewX(-20deg);
-    opacity: 0;
-  }
-  100% {
-    transform: translate3d(280%, 0, 0) skewX(-20deg);
-    opacity: 0;
-  }
-}
-
-.animate-search-liquid-primary {
-  animation: searchLiquidFlowCW 7.5s linear infinite;
-  will-change: transform;
-}
-
-.animate-search-liquid-secondary {
-  animation: searchLiquidFlowCCW 11s linear infinite;
-  will-change: transform;
-}
-
-@media (min-width: 768px) {
-  .animate-search-sheen {
-    animation: searchSheen 5.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-    will-change: transform, opacity;
-  }
-  .desktop-search-spotlight {
-    position: relative;
-  }
-  .desktop-search-spotlight::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: 0;
-    background: radial-gradient(
-      220px circle at var(--mx, 50%) var(--my, 50%),
-      rgba(30, 215, 96, 0.16),
-      rgba(255, 255, 255, 0.06) 46%,
-      transparent 74%
-    );
-    transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: opacity;
-    z-index: 1;
-  }
-  .desktop-search-spotlight:hover::after {
-    opacity: 1;
-  }
-}
-
-/* Hide scrollbars cleanly where .no-scrollbar is used */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -356,27 +163,10 @@ input[type="range"] {
   .animate-eq-1,
   .animate-eq-2,
   .animate-eq-3,
-  .animate-ambient-drift,
-  .animate-fade-up,
-  .animate-drawer-left,
-  .animate-drawer-right,
-  .animate-drawer-up,
   .animate-modal-pop,
-  .animate-home-orbit,
-  .animate-home-pop,
-  .animate-home-ripple,
-  .animate-search-liquid-primary,
-  .animate-search-liquid-secondary,
-  .animate-search-sheen {
+  .animate-drawer-right,
+  .animate-drawer-left,
+  .animate-drawer-up {
     animation: none !important;
-  }
-  .shutter-panel,
-  .card-hover-lift,
-  .hover-spotlight::after,
-  .desktop-search-spotlight::after {
-    transition: none !important;
-  }
-  .card-hover-lift:hover {
-    transform: none;
   }
 }

@@ -1,15 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { X, Heart, MoreHorizontal, Play } from 'lucide-react';
+import { X, Heart, Play, Download, CheckCircle2, Loader2 } from 'lucide-react';
 import { Track, Artist } from '../types/spotify';
 import { getArtistDetails, getRelatedTracks } from '../services/musicApi';
 import { CoverArt } from './CoverArt';
-import { handleSpotlightMove } from '../utils/hoverSpotlight';
 
 interface NowPlayingDrawerProps {
   currentTrack: Track | null;
   onClose: () => void;
   isLiked: boolean;
   onToggleLike: () => void;
+  isDownloaded?: boolean;
+  downloadProgress?: number;
+  onDownloadTrack?: () => void;
+  onOpenDownloads?: () => void;
   nextTrack: Track | null;
   onPlayNext: () => void;
   onPlayTrack: (track: Track) => void;
@@ -21,6 +24,10 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
   onClose,
   isLiked,
   onToggleLike,
+  isDownloaded = false,
+  downloadProgress,
+  onDownloadTrack,
+  onOpenDownloads,
   nextTrack,
   onPlayNext,
   onPlayTrack,
@@ -62,162 +69,168 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
   const artistBio =
     artistDetails?.bio ||
     currentTrack.dnaSummary ||
-    'Streaming lossless and high-definition tracks via Headphonix API.';
+    'Streaming directly from live catalog.';
 
   const queueTrack = nextTrack || relatedNext;
 
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex justify-end p-2 lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:p-0"
+      className="fixed inset-0 z-[60] bg-black/70 flex justify-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent"
     >
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="animate-drawer-right w-full max-w-[360px] lg:w-80 h-full bg-[#10141c]/95 lg:bg-white/[0.05] backdrop-blur-2xl border border-white/15 lg:border-white/10 rounded-3xl p-4 flex flex-col gap-4 overflow-y-auto no-scrollbar select-none shrink-0 transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_20px_50px_rgba(0,0,0,0.65)]"
+        aria-label="Queue and track details"
+        className="animate-drawer-right w-full max-w-[340px] lg:w-[320px] h-full bg-[#101719] border-l border-white/[0.08] p-4 flex flex-col gap-4 overflow-y-auto no-scrollbar select-none shrink-0"
       >
-      {/* Header */}
-      <div className="flex items-center justify-between text-white">
-        <h2 className="font-bold text-base hover:underline cursor-pointer truncate pr-2">
-          {currentTrack.album}
-        </h2>
-        <button
-          onClick={onClose}
-          aria-label="Close now playing view"
-          className="p-1.5 hover:bg-white/10 rounded-full text-[#b3b3b3] hover:text-white transition-colors cursor-pointer"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Large Cover Art */}
-      <div className="group relative rounded-2xl overflow-hidden ring-1 ring-white/15 shadow-2xl aspect-square w-full">
-        <CoverArt
-          src={currentTrack.coverUrl}
-          fallbackSrc={currentTrack.fallbackCoverUrl}
-          alt={currentTrack.title}
-          className="w-full h-full object-cover transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
-        />
-      </div>
-
-      {/* Song Details + Action */}
-      <div className="flex items-center justify-between">
-        <div className="min-w-0 pr-2">
-          <h3 className="font-bold text-xl text-white truncate hover:underline cursor-pointer">
-            {currentTrack.title}
-          </h3>
-          <p className="text-sm text-[#b3b3b3] hover:text-white hover:underline cursor-pointer mt-0.5 truncate">
-            {currentTrack.artist}
-          </p>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center justify-between text-[#F5F6F5]">
+          <h2 className="font-semibold text-sm truncate pr-2">{currentTrack.album}</h2>
           <button
-            onClick={onToggleLike}
-            aria-label="Like"
-            className="p-1.5 text-[#b3b3b3] hover:text-white hover:scale-110 transition-transform cursor-pointer"
+            type="button"
+            onClick={onClose}
+            aria-label="Close queue panel"
+            className="p-1.5 hover:bg-white/[0.07] rounded-lg text-[#747F83] hover:text-[#F5F6F5] transition-colors cursor-pointer"
           >
-            <Heart
-              className={`w-5 h-5 ${
-                isLiked ? 'text-[#1ed760] fill-[#1ed760]' : ''
-              }`}
-            />
-          </button>
-          <button
-            aria-label="More"
-            className="p-1.5 text-[#b3b3b3] hover:text-white hover:scale-110 transition-transform cursor-pointer"
-          >
-            <MoreHorizontal className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
-      </div>
 
-      {/* About the artist card */}
-      <div className="bg-white/[0.06] backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden relative group shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-        <div className="h-44 relative">
+        <div className="rounded-[12px] overflow-hidden bg-[#181E21] aspect-square w-full">
           <CoverArt
-            src={artistAvatar}
-            fallbackSrc={artistFallbackAvatar}
-            alt={artistName}
+            src={currentTrack.coverUrl}
+            fallbackSrc={currentTrack.fallbackCoverUrl}
+            alt={currentTrack.title}
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30" />
-          <span className="absolute top-3 left-3 text-xs font-bold text-white bg-black/50 backdrop-blur-md border border-white/15 px-2.5 py-0.5 rounded-full">
-            About the artist
-          </span>
         </div>
 
-        <div className="p-4 space-y-3">
-          <h4 className="font-bold text-base text-white hover:underline cursor-pointer">
-            {artistName}
-          </h4>
-          <div className="flex items-center justify-between text-xs text-[#b3b3b3]">
-            <span>{artistListeners}</span>
-            <button className="border border-white/25 hover:border-white bg-white/[0.06] text-white font-bold px-3 py-1 rounded-full hover:scale-105 transition-all cursor-pointer">
-              Follow
-            </button>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="font-semibold text-lg text-[#F5F6F5] truncate">{currentTrack.title}</h3>
+            <p className="text-[13px] text-[#A5ADB0] truncate">{currentTrack.artist}</p>
           </div>
-          <p className="text-xs text-[#a7a7a7] line-clamp-3 leading-relaxed">
-            {artistBio}
-          </p>
-        </div>
-      </div>
-
-      {/* Next In Queue Card */}
-      {queueTrack && (
-        <div
-          onMouseMove={handleSpotlightMove}
-          className="hover-spotlight bg-white/[0.06] backdrop-blur-xl border border-white/10 hover:border-white/20 p-3 rounded-2xl space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] transition-colors duration-200"
-        >
-          <div className="flex items-center justify-between text-xs font-bold text-[#b3b3b3]">
-            <span>Next in queue</span>
+          <div className="flex items-center gap-1 shrink-0">
+            {onDownloadTrack && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isDownloaded) {
+                    onOpenDownloads?.();
+                  } else if (typeof downloadProgress !== 'number') {
+                    onDownloadTrack();
+                  }
+                }}
+                disabled={typeof downloadProgress === 'number'}
+                title={isDownloaded ? 'Downloaded offline — Open Downloads' : 'Download for offline'}
+                aria-label={isDownloaded ? 'Downloaded offline' : 'Download for offline'}
+                className="p-2 text-[#A5ADB0] hover:text-[#48D990] cursor-pointer shrink-0"
+              >
+                {typeof downloadProgress === 'number' ? (
+                  <Loader2 className="w-4.5 h-4.5 animate-spin text-[#48D990]" />
+                ) : isDownloaded ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#48D990]" />
+                ) : (
+                  <Download className="w-4.5 h-4.5" />
+                )}
+              </button>
+            )}
             <button
-              onClick={() => (nextTrack ? onPlayNext() : onPlayTrack(queueTrack))}
-              className="hover:text-white hover:underline cursor-pointer"
+              type="button"
+              onClick={onToggleLike}
+              aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+              className="p-2 text-[#A5ADB0] hover:text-[#F5F6F5] cursor-pointer shrink-0"
             >
-              Play next
+              <Heart
+                className={`w-5 h-5 ${
+                  isLiked ? 'text-[#48D990] fill-[#48D990]' : ''
+                }`}
+              />
             </button>
           </div>
-          <div
-            onClick={() => (nextTrack ? onPlayNext() : onPlayTrack(queueTrack))}
-            className="flex items-center gap-3 p-1.5 rounded-xl hover:bg-white/[0.08] transition-all duration-200 hover:translate-x-0.5 cursor-pointer group"
-          >
-            <div className="relative w-10 h-10 shrink-0 rounded-xl overflow-hidden ring-1 ring-white/20">
-              <CoverArt
-                src={queueTrack.coverUrl}
-                fallbackSrc={queueTrack.fallbackCoverUrl}
-                alt={queueTrack.title}
-                className="w-full h-full object-cover shadow transition-transform duration-300 group-hover:scale-105"
-              />
-              <div className="absolute inset-0 bg-black/40 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                <Play className="w-4 h-4 fill-current translate-x-0.5" />
-              </div>
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-white truncate">{queueTrack.title}</p>
-              <p className="text-xs text-[#a7a7a7] truncate">{queueTrack.artist}</p>
-            </div>
-          </div>
         </div>
-      )}
 
-      {/* Lyrics Snippet Card */}
-      {currentTrack.lyrics && currentTrack.lyrics.length > 0 && (
-        <div
-          onMouseMove={handleSpotlightMove}
-          onClick={onOpenLyrics}
-          className="hover-spotlight bg-gradient-to-br from-[#1e4a38]/80 to-white/[0.05] backdrop-blur-xl border border-white/15 hover:border-[#1ed760]/40 p-4 rounded-2xl cursor-pointer hover:-translate-y-0.5 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-md hover:shadow-xl"
-        >
-          <div className="flex items-center justify-between text-xs font-bold text-white mb-2">
-            <span>Lyrics</span>
-            <span className="text-[#1ed760] hover:underline">Show full</span>
+        {/* Artist Info Card */}
+        <div className="bg-[#181E21] border border-white/[0.06] rounded-[12px] overflow-hidden">
+          <div className="h-40 relative">
+            <CoverArt
+              src={artistAvatar}
+              fallbackSrc={artistFallbackAvatar}
+              alt={artistName}
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#181E21] via-transparent to-black/30" />
+            <span className="absolute top-3 left-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#F5F6F5]">
+              About the artist
+            </span>
           </div>
-          <p className="text-lg font-bold text-white/90 leading-snug">
-            "{currentTrack.lyrics[0]}"
-          </p>
-          {currentTrack.lyrics[1] && (
-            <p className="text-sm text-[#b3b3b3] mt-1">{currentTrack.lyrics[1]}</p>
-          )}
+
+          <div className="p-3.5 space-y-2">
+            <h4 className="font-semibold text-sm text-[#F5F6F5]">{artistName}</h4>
+            <p className="text-xs text-[#A5ADB0]">{artistListeners}</p>
+            <p className="text-xs text-[#747F83] line-clamp-3 leading-relaxed">{artistBio}</p>
+          </div>
         </div>
-      )}
+
+        {/* Next In Queue */}
+        {queueTrack && (
+          <div className="bg-[#181E21] border border-white/[0.06] p-3 rounded-[12px] space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold text-[#A5ADB0]">
+              <span>Next in queue</span>
+              <button
+                type="button"
+                onClick={() => (nextTrack ? onPlayNext() : onPlayTrack(queueTrack))}
+                className="text-[#48D990] hover:underline cursor-pointer"
+              >
+                Play next
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => (nextTrack ? onPlayNext() : onPlayTrack(queueTrack))}
+              className="w-full flex items-center gap-3 p-1.5 rounded-[8px] hover:bg-[#20272A] transition-colors cursor-pointer text-left group"
+            >
+              <div className="relative w-10 h-10 shrink-0 rounded-[8px] overflow-hidden bg-[#20272A]">
+                <CoverArt
+                  src={queueTrack.coverUrl}
+                  fallbackSrc={queueTrack.fallbackCoverUrl}
+                  alt={queueTrack.title}
+                  className="w-full h-full object-cover"
+                />
+                <span className="absolute inset-0 bg-black/50 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium text-[#F5F6F5] truncate">{queueTrack.title}</p>
+                <p className="text-xs text-[#747F83] truncate">{queueTrack.artist}</p>
+              </div>
+            </button>
+          </div>
+        )}
+
+        {/* Lyrics Preview */}
+        <button
+          type="button"
+          onClick={onOpenLyrics}
+          className="text-left bg-[#181E21] hover:bg-[#20272A] border border-white/[0.06] p-3.5 rounded-[12px] cursor-pointer transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs font-semibold text-[#F5F6F5] mb-1.5">
+            <span>Lyrics</span>
+            <span className="text-[#48D990]">Show full</span>
+          </div>
+          {currentTrack.lyrics && currentTrack.lyrics.length > 0 ? (
+            <>
+              <p className="text-sm font-semibold text-[#F5F6F5] leading-snug">
+                "{currentTrack.lyrics[0]}"
+              </p>
+              {currentTrack.lyrics[1] && (
+                <p className="text-xs text-[#A5ADB0] mt-1">{currentTrack.lyrics[1]}</p>
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-[#A5ADB0]">Open synced lyrics view</p>
+          )}
+        </button>
       </aside>
     </div>
   );

@@ -88,13 +88,15 @@ export function buildSpotifyStreamEndpoint(
   id: string,
   title?: string,
   artist?: string,
-  previewUrl?: string
+  previewUrl?: string,
+  type?: 'track' | 'episode'
 ): string {
   const params = new URLSearchParams();
   if (id) params.set('id', id);
   if (title) params.set('title', title);
   if (artist) params.set('artist', artist);
   if (previewUrl) params.set('preview', previewUrl);
+  if (type === 'episode') params.set('type', 'episode');
   return `/api/spotify/stream?${params.toString()}`;
 }
 
@@ -141,6 +143,15 @@ export function normalizeSpotifyPathfinderTrack(
 ): Track | null {
   const node = raw?.itemV2?.data || raw?.item?.data || raw?.track || raw?.data || raw;
   if (!node || typeof node !== 'object') return null;
+
+  const rawUri = String(node.uri || '');
+  if (
+    node.__typename === 'Episode' ||
+    rawUri.startsWith('spotify:episode:') ||
+    Boolean(node.podcastV2?.data)
+  ) {
+    return normalizeSpotifyEpisodeTrack(node, context);
+  }
 
   const id = extractSpotifyId(node.id || node.uri);
   const title = decodeHtmlEntities(node.name || node.title);
@@ -423,23 +434,35 @@ export function normalizeSpotifyPodcastShow(raw: any): Artist | null {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function normalizeSpotifyEpisodeTrack(raw: any): Track | null {
-  const node = raw?.data || raw;
+export function normalizeSpotifyEpisodeTrack(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  raw: any,
+  context?: NormalizeTrackContext
+): Track | null {
+  const node = raw?.itemV2?.data || raw?.item?.data || raw?.episode || raw?.data || raw;
   if (!node || typeof node !== 'object') return null;
 
   const id = extractSpotifyId(node.uri || node.id);
-  const title = decodeHtmlEntities(node.name);
+  const title = decodeHtmlEntities(node.name || node.title);
   if (!id || !title) return null;
 
   const podcastName = decodeHtmlEntities(
-    node.podcastV2?.data?.name || node.podcastV2?.data?.publisher?.name || 'Spotify Podcast'
+    node.podcastV2?.data?.name ||
+      node.podcastV2?.data?.publisher?.name ||
+      context?.albumTitle ||
+      'Spotify Podcast'
   );
-  const showId = extractSpotifyId(node.podcastV2?.data?.uri);
+  const showId = extractSpotifyId(node.podcastV2?.data?.uri) || context?.albumId;
   const picked = pickBestImageUrl(
-    node.coverArt?.sources || node.podcastV2?.data?.coverArt?.sources
+    node.coverArt?.sources ||
+      node.podcastV2?.data?.coverArt?.sources ||
+      node.visualIdentity?.squareCoverImage?.sources
   );
+  const previewUrl =
+    (typeof node.audioPreview?.url === 'string' ? node.audioPreview.url : undefined) ||
+    context?.previewUrl;
 
-  const durationMs = node.duration?.totalMilliseconds;
+  const durationMs = node.duration?.totalMilliseconds ?? node.durationMs;
   const duration =
     typeof durationMs === 'number' && durationMs > 0
       ? Math.max(1, Math.round(durationMs / 1000))
@@ -451,9 +474,10 @@ export function normalizeSpotifyEpisodeTrack(raw: any): Track | null {
     artist: podcastName,
     artistId: showId || undefined,
     album: podcastName,
-    coverUrl: picked.primary || SPOTIFY_FALLBACK_COVER_SVG,
-    fallbackCoverUrl: picked.fallback || SPOTIFY_FALLBACK_COVER_SVG,
-    streamUrl: buildSpotifyStreamEndpoint(id, title, podcastName),
+    coverUrl: picked.primary || context?.coverUrl || SPOTIFY_FALLBACK_COVER_SVG,
+    fallbackCoverUrl: picked.fallback || context?.fallbackCoverUrl || SPOTIFY_FALLBACK_COVER_SVG,
+    streamUrl: buildSpotifyStreamEndpoint(id, title, podcastName, previewUrl, 'episode'),
+    fallbackStreamUrl: previewUrl,
     quality: 'Spotify Podcast',
     duration,
   };
@@ -497,18 +521,29 @@ export function normalizeSpotifyEmbedEntity(entity: any): {
     const duration =
       typeof durMs === 'number' && durMs > 0 ? Math.max(1, Math.round(durMs / 1000)) : 200;
 
+    const itemUri = String(item?.uri || '');
+    const isEpItem =
+      itemUri.startsWith('spotify:episode:') ||
+      entity.type === 'show' ||
+      entity.type === 'episode';
     tracks.push({
       id: tid,
       title: tTitle,
       artist: tArtists,
-      artistId: entity.type === 'artist' ? id : undefined,
-      album: entity.type === 'album' ? title : tTitle,
+      artistId: entity.type === 'artist' || entity.type === 'show' ? id : undefined,
+      album: entity.type === 'album' || entity.type === 'show' ? title : tTitle,
       albumId: entity.type === 'album' ? id : undefined,
       coverUrl,
       fallbackCoverUrl,
-      streamUrl: buildSpotifyStreamEndpoint(tid, tTitle, tArtists, tPreview),
+      streamUrl: buildSpotifyStreamEndpoint(
+        tid,
+        tTitle,
+        tArtists,
+        tPreview,
+        isEpItem ? 'episode' : 'track'
+      ),
       fallbackStreamUrl: tPreview,
-      quality: 'Spotify Audio',
+      quality: isEpItem ? 'Spotify Podcast' : 'Spotify Audio',
       duration,
     });
   }

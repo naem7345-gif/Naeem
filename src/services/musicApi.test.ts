@@ -303,3 +303,23 @@ test('isPodcastShowArtist and isPodcastPlaylist filter out radio/music noise', (
   assert.equal(isPodcastPlaylist(podPl), true);
   assert.equal(isPodcastPlaylist(radioPl), false);
 });
+
+test('scorePodcastEpisode and isPodcastShowArtist recognize Spotify Podcast tracks and shows without English keywords', () => {
+  const nonKeywordEpisode = normalizeTrack({
+    id: 'ep-412',
+    title: '#412 – Deep Conversation',
+    artist: 'The Creator Show',
+    quality: 'Spotify Podcast',
+    duration: 240,
+  });
+  assert.ok(scorePodcastEpisode(nonKeywordEpisode) >= 250);
+
+  const showArtist = normalizeArtist({
+    id: '79CkJF3UJTHFV8Dse3Oy0P',
+    name: 'Modern Wisdom',
+    monthlyListeners: 'Spotify Podcast',
+    bio: 'Modern Wisdom — Podcast by Chris Williamson',
+    thumbnail: { url: 'https://i.scdn.co/image/mw.jpg' },
+  });
+  assert.equal(isPodcastShowArtist(showArtist), true);
+});

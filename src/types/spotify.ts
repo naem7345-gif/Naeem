@@ -76,11 +76,31 @@ export interface Category {
   coverUrl: string;
 }
 
-export type ViewType = 'home' | 'search' | 'playlist' | 'album' | 'artist' | 'liked-songs' | 'podcasts';
+export type ViewType =
+  | 'home'
+  | 'search'
+  | 'radio'
+  | 'library'
+  | 'playlist'
+  | 'album'
+  | 'artist'
+  | 'liked-songs'
+  | 'podcasts'
+  | 'downloads';
+
+export interface DownloadedTrackEntry {
+  id: string;
+  track: Track;
+  mimeType: string;
+  sizeBytes: number;
+  downloadedAt: number;
+  offlineCoverUrl?: string;
+  source?: 'download' | 'local';
+}
 
 export interface ViewState {
   type: ViewType;
   id?: string;
   searchQuery?: string;
-  filterTab?: 'all' | 'music' | 'podcasts';
+  filterTab?: 'all' | 'music' | 'podcasts' | 'albums';
 }

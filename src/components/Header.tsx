@@ -1,23 +1,55 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Home, Search, X } from 'lucide-react';
+import {
+  Search,
+  X,
+  Menu,
+  ChevronDown,
+  Heart,
+  Plus,
+  AudioLines,
+  LogOut,
+  LogIn,
+  Wifi,
+  WifiOff,
+  HardDriveDownload,
+} from 'lucide-react';
 import { ViewState } from '../types/spotify';
-import { handleSpotlightMove } from '../utils/hoverSpotlight';
 import { shouldTriggerSearchShortcut } from '../utils/searchShortcut';
-import { getHomeButtonVisualState, getNextHomePulseKey } from '../utils/homeAnimation';
+import { SoundPresetId, getPresetConfig } from '../services/audioEnhancer';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   viewState: ViewState;
   setViewState: React.Dispatch<React.SetStateAction<ViewState>>;
   isLoggedIn: boolean;
   setIsLoggedIn: React.Dispatch<React.SetStateAction<boolean>>;
+  onOpenMobileMenu: () => void;
+  onCreatePlaylist: () => void;
+  soundPreset: SoundPresetId;
+  onCycleSoundPreset: () => void;
+  isOnline: boolean;
+  isOfflineMode: boolean;
+  isManualOffline: boolean;
+  onToggleManualOffline: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   viewState,
   setViewState,
+  isLoggedIn,
+  setIsLoggedIn,
+  onOpenMobileMenu,
+  onCreatePlaylist,
+  soundPreset,
+  onCycleSoundPreset,
+  isOnline,
+  isOfflineMode,
+  isManualOffline,
+  onToggleManualOffline,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [homePulseKey, setHomePulseKey] = useState(0);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [isAccountOpen, setIsAccountOpen] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -40,14 +72,34 @@ export const Header: React.FC<HeaderProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const handleHomeClick = () => {
-    setHomePulseKey((prev) => getNextHomePulseKey(prev));
-    setViewState({ type: 'home', filterTab: 'all' });
-  };
+  useEffect(() => {
+    setIsAccountOpen(false);
+  }, [viewState.type, viewState.id]);
+
+  useEffect(() => {
+    if (!isAccountOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setIsAccountOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        setIsAccountOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc, true);
+    };
+  }, [isAccountOpen]);
 
   const handleSearchFocus = () => {
     if (viewState.type !== 'search') {
-      setViewState({ type: 'search', searchQuery: '' });
+      setViewState({ type: 'search', searchQuery: viewState.searchQuery || '' });
     }
   };
 
@@ -66,151 +118,206 @@ export const Header: React.FC<HeaderProps> = ({
     inputRef.current?.focus();
   };
 
-  const homeVisual = getHomeButtonVisualState(viewState.type, homePulseKey);
+  const presetLabel = getPresetConfig(soundPreset).label;
+  const searchPlaceholder = isOfflineMode
+    ? 'Search offline songs, local files & saved library'
+    : 'Search for songs, artists, albums, or podcasts';
 
   return (
-    <header className="h-[54px] sm:h-16 px-2.5 sm:px-4 flex items-center justify-center bg-transparent select-none relative z-20 shrink-0">
-      {/* Center: Home Button + Search Bar */}
-      <div className="flex items-center gap-2 sm:gap-2.5 max-w-xl w-full justify-center min-w-0">
-        {/* Round Home button with GPU-composited orbiting ring, hover halo & click ripple */}
-        <div className="group relative shrink-0 rounded-full p-[1.5px] transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.08] active:scale-[0.92]">
-          {/* Soft outer halo faded purely via opacity (zero box-shadow animation) */}
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(30,215,96,0.36)_0%,rgba(56,189,248,0.16)_45%,transparent_72%)] transition-opacity duration-300 ${
-              homeVisual.isHomeActive
-                ? 'opacity-70 group-hover:opacity-100'
-                : 'opacity-0 group-hover:opacity-90'
+    <header className="h-16 sm:h-[68px] px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 bg-[#0D1113] border-b border-white/[0.06] select-none relative z-30 shrink-0">
+      {/* Left: Mobile Drawer Toggle (hidden on md+ so search gets full breathing room on tablets) */}
+      <div className="flex md:hidden items-center shrink-0">
+        <button
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+          className="w-10 h-10 rounded-[10px] bg-[#181E21] border border-white/[0.08] flex items-center justify-center text-[#A5ADB0] hover:text-[#F5F6F5] transition-colors cursor-pointer"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Center: Clean Search Field */}
+      <div className="flex-1 flex justify-center min-w-0">
+        <div className="w-full max-w-[520px] flex items-center gap-2.5 h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-[#151B1E] border border-white/[0.09] focus-within:border-[#48D990]/55 focus-within:bg-[#182024] transition-colors duration-150">
+          <Search className="w-4 h-4 text-[#747F83] shrink-0" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            type="text"
+            aria-label={searchPlaceholder}
+            placeholder={searchPlaceholder}
+            value={viewState.type === 'search' ? viewState.searchQuery || '' : ''}
+            onFocus={handleSearchFocus}
+            onChange={handleSearchChange}
+            className="bg-transparent border-none outline-none w-full min-w-0 text-[13px] sm:text-sm text-[#F5F6F5] placeholder-[#747F83] font-normal"
+          />
+          {viewState.type === 'search' && viewState.searchQuery ? (
+            <button
+              onClick={clearSearch}
+              aria-label="Clear search"
+              className="p-1 rounded-full text-[#747F83] hover:text-[#F5F6F5] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08] text-[11px] font-medium text-[#747F83] whitespace-nowrap shrink-0"
+            >
+              ⌘ K
+            </kbd>
+          )}
+        </div>
+      </div>
+
+      {/* Right: Offline Mode Toggle + PWA Install + Account Menu */}
+      <div ref={menuRef} className="relative flex items-center justify-end gap-2 shrink-0">
+        <PWAInstallButton compact className="hidden sm:inline-flex" />
+
+        <button
+          type="button"
+          onClick={onToggleManualOffline}
+          aria-pressed={isOfflineMode}
+          aria-label={
+            !isOnline
+              ? 'Network disconnected — Offline Mode active'
+              : isManualOffline
+              ? 'Switch to Online Mode'
+              : 'Switch to Offline Mode'
+          }
+          title={
+            !isOnline
+              ? 'No network connection — Offline Player active'
+              : isManualOffline
+              ? 'Offline Mode active (click to go Online)'
+              : 'Switch to Offline Mode'
+          }
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            isOfflineMode
+              ? 'bg-[#48D990]/15 border-[#48D990]/40 text-[#48D990] hover:bg-[#48D990]/25'
+              : 'bg-[#151B1E] border-white/[0.08] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-[#1E262A]'
+          }`}
+        >
+          {isOfflineMode ? (
+            <>
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Offline</span>
+            </>
+          ) : (
+            <>
+              <Wifi className="w-3.5 h-3.5 shrink-0 text-[#48D990]" />
+              <span className="hidden lg:inline">Go Offline</span>
+            </>
+          )}
+        </button>
+
+        <button
+          onClick={() => setIsAccountOpen((prev) => !prev)}
+          aria-expanded={isAccountOpen}
+          aria-haspopup="menu"
+          aria-label="Account menu"
+          className="flex items-center gap-1.5 p-1 pr-2 rounded-full bg-[#151B1E] hover:bg-[#1E262A] border border-white/[0.08] transition-colors duration-150 cursor-pointer"
+        >
+          <span className="w-7 h-7 rounded-full bg-[#242D32] text-[#F5F6F5] text-xs font-semibold flex items-center justify-center">
+            {isLoggedIn ? 'A' : 'G'}
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-[#A5ADB0] transition-transform duration-150 ${
+              isAccountOpen ? 'rotate-180' : ''
             }`}
           />
+        </button>
 
-          {/* Click expanding ripple ring */}
-          {homeVisual.isPulseActive && (
-            <span
-              key={`home-ripple-${homePulseKey}`}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-full border border-[#1ed760]/75 animate-home-ripple"
-            />
-          )}
-
-          {/* Orbiting conic rim inside clipped shell */}
-          <div className="relative rounded-full p-[1.5px] overflow-hidden">
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none absolute left-1/2 top-1/2 w-[96px] h-[96px] animate-home-orbit transition-opacity duration-300 ${
-                homeVisual.isAmbientRingVisible
-                  ? 'opacity-85 group-hover:opacity-100'
-                  : 'opacity-25 group-hover:opacity-95'
-              }`}
-              style={{
-                background:
-                  'conic-gradient(from 0deg, transparent 0deg, rgba(30,215,96,0.85) 60deg, rgba(56,189,248,0.55) 125deg, transparent 190deg, rgba(255,255,255,0.35) 260deg, transparent 360deg)',
-              }}
-            />
+        {isAccountOpen && (
+          <div
+            role="menu"
+            className="animate-modal-pop absolute right-0 top-12 w-56 rounded-[14px] bg-[#181E21] border border-white/[0.1] shadow-[0_16px_40px_rgba(0,0,0,0.65)] p-1.5 z-50"
+          >
+            <div className="px-3 py-2 border-b border-white/[0.07] mb-1">
+              <p className="text-[13px] font-semibold text-[#F5F6F5] truncate">
+                {isLoggedIn ? 'Alex' : 'Guest Session'}
+              </p>
+              <p className="text-[11px] text-[#747F83] truncate">
+                {isOfflineMode
+                  ? 'Offline Player active'
+                  : isLoggedIn
+                  ? 'Active listener'
+                  : 'Local catalog mode'}
+              </p>
+            </div>
 
             <button
-              onClick={handleHomeClick}
-              aria-label="Home"
-              data-home-active={homeVisual.isHomeActive ? 'true' : 'false'}
-              className={`relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center transition-[background-color,border-color,color] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer backdrop-blur-lg border ${
-                homeVisual.isHomeActive
-                  ? 'bg-[#121923]/92 border-white/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                  : 'bg-[#0d1219]/90 border-white/10 text-[#b3b3b3] group-hover:text-white group-hover:bg-[#131b26]/95'
-              }`}
+              role="menuitem"
+              onClick={() => {
+                setViewState({ type: 'downloads' });
+                setIsAccountOpen(false);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
             >
-              <span
-                key={`home-icon-${homePulseKey}`}
-                className={homeVisual.isPulseActive ? 'animate-home-pop inline-flex' : 'inline-flex'}
-              >
-                <Home
-                  className={`w-5 h-5 sm:w-[22px] sm:h-[22px] transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-[1px] group-hover:scale-110 ${
-                    homeVisual.isHomeActive
-                      ? 'text-[#1ed760]'
-                      : 'group-hover:text-[#1ed760]'
-                  }`}
-                />
+              <HardDriveDownload className="w-4 h-4 text-[#48D990] shrink-0" />
+              <span>Offline Player Hub</span>
+            </button>
+
+            <button
+              role="menuitem"
+              onClick={() => {
+                onCycleSoundPreset();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] text-[13px] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2 truncate">
+                <AudioLines className="w-4 h-4 text-[#48D990] shrink-0" />
+                <span className="truncate">Audio: {presetLabel}</span>
               </span>
             </button>
-          </div>
-        </div>
 
-        {/* Search input container — Liquid Metal animated outline + GPU-composited desktop hover/focus */}
-        <div
-          className="group relative flex-1 max-w-lg min-w-0 rounded-full md:transition-transform md:duration-300 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:hover:scale-[1.015] md:focus-within:scale-[1.024]"
-        >
-          {/* Outer metallic chrome-emerald halo faded purely via opacity */}
-          <div
-            aria-hidden="true"
-            className="hidden md:block pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(226,232,240,0.2)_0%,rgba(30,215,96,0.2)_42%,transparent_75%)] opacity-25 group-hover:opacity-80 group-focus-within:opacity-100 transition-opacity duration-300"
-          />
-
-          {/* Liquid Metal 2px Outline Frame */}
-          <div className="relative rounded-full p-[2px] overflow-hidden bg-[#1e293b]/70">
-            {/* Primary molten chrome & gunmetal stream (CW) */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 w-[540px] h-[540px] animate-search-liquid-primary opacity-80 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300"
-              style={{
-                background:
-                  'conic-gradient(from 0deg, rgba(51,65,85,0.35) 0deg, rgba(203,213,225,0.85) 28deg, rgba(255,255,255,1) 46deg, rgba(148,163,184,0.4) 72deg, rgba(30,41,59,0.25) 110deg, rgba(30,215,96,0.7) 148deg, rgba(248,250,252,0.96) 176deg, rgba(100,116,139,0.35) 215deg, rgba(125,211,252,0.6) 256deg, rgba(255,255,255,0.98) 288deg, rgba(71,85,105,0.3) 325deg, rgba(51,65,85,0.35) 360deg)',
+            <button
+              role="menuitem"
+              onClick={() => {
+                setViewState({ type: 'playlist', id: 'playlist-liked' });
+                setIsAccountOpen(false);
               }}
-            />
-
-            {/* Secondary counter-flowing mercury specular highlights (CCW) */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 w-[540px] h-[540px] animate-search-liquid-secondary mix-blend-screen opacity-65 group-hover:opacity-95 group-focus-within:opacity-100 transition-opacity duration-300"
-              style={{
-                background:
-                  'conic-gradient(from 90deg, transparent 0deg, rgba(255,255,255,0.95) 16deg, rgba(186,230,253,0.55) 36deg, transparent 78deg, transparent 175deg, rgba(241,245,249,0.9) 196deg, rgba(30,215,96,0.55) 222deg, transparent 268deg, transparent 360deg)',
-              }}
-            />
-
-            <div
-              onMouseMove={(e) => {
-                if (window.innerWidth >= 768) {
-                  handleSpotlightMove(e);
-                }
-              }}
-              className="desktop-search-spotlight relative flex items-center bg-[#0d1219]/95 md:bg-[#0d1219]/94 md:group-hover:bg-[#101720]/94 md:group-focus-within:bg-[#111924]/96 backdrop-blur-lg border border-white/10 rounded-full px-3.5 py-2 sm:py-2.5 transition-colors duration-250 text-[#b3b3b3] focus-within:text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] overflow-hidden"
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
             >
-              {/* Desktop-only Subtle Glass Sheen Sweep */}
-              <div
-                aria-hidden="true"
-                className="hidden md:block pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/[0.11] to-transparent animate-search-sheen"
-              />
+              <Heart className="w-4 h-4 shrink-0" />
+              <span>Liked Songs</span>
+            </button>
 
-              <Search className="relative z-10 w-4 h-4 sm:w-5 sm:h-5 mr-2.5 sm:mr-3 shrink-0 text-[#b3b3b3] md:transition-[transform,color] md:duration-250 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover:text-white md:group-hover:scale-110 md:group-focus-within:text-[#1ed760] md:group-focus-within:scale-110 md:group-focus-within:-rotate-6" />
+            <button
+              role="menuitem"
+              onClick={() => {
+                onCreatePlaylist();
+                setIsAccountOpen(false);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Create Playlist</span>
+            </button>
 
-              <input
-                ref={inputRef}
-                type="text"
-                placeholder="What do you want to play?"
-                value={viewState.type === 'search' ? viewState.searchQuery || '' : ''}
-                onFocus={handleSearchFocus}
-                onChange={handleSearchChange}
-                className="relative z-10 bg-transparent border-none outline-none w-full min-w-0 text-sm text-white placeholder-[#8e8e8e] font-medium"
-              />
+            <div className="my-1 border-t border-white/[0.07]" />
 
-              {viewState.type === 'search' && viewState.searchQuery ? (
-                <button
-                  onClick={clearSearch}
-                  aria-label="Clear search"
-                  className="relative z-10 p-1 hover:text-white text-[#b3b3b3] cursor-pointer shrink-0 transition-transform hover:scale-110 active:scale-95"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+            <button
+              role="menuitem"
+              onClick={() => {
+                setIsLoggedIn((prev) => !prev);
+                setIsAccountOpen(false);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
+            >
+              {isLoggedIn ? (
+                <>
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>Switch to Guest</span>
+                </>
               ) : (
-                <kbd
-                  aria-hidden="true"
-                  className="hidden md:inline-flex items-center justify-center relative z-10 ml-2 px-2 py-0.5 rounded-md bg-white/[0.07] border border-white/12 text-[11px] font-semibold text-white/55 group-hover:text-white/80 group-hover:border-white/25 group-focus-within:opacity-0 group-focus-within:scale-90 transition-[opacity,transform,color,border-color] duration-200 shrink-0"
-                >
-                  /
-                </kbd>
+                <>
+                  <LogIn className="w-4 h-4 shrink-0" />
+                  <span>Sign in as Alex</span>
+                </>
               )}
-            </div>
+            </button>
           </div>
-        </div>
+        )}
       </div>
     </header>
   );

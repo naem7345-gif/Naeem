@@ -34,3 +34,19 @@ test('does not trigger when modifier keys or other keys are pressed', () => {
     false
   );
 });
+
+test('triggers search focus on Cmd+K or Ctrl+K', () => {
+  assert.equal(
+    shouldTriggerSearchShortcut({ key: 'k', metaKey: true, targetTagName: 'BODY' }),
+    true
+  );
+  assert.equal(
+    shouldTriggerSearchShortcut({ key: 'K', ctrlKey: true, targetTagName: 'INPUT' }),
+    true
+  );
+  assert.equal(
+    shouldTriggerSearchShortcut({ key: 'k', ctrlKey: true, altKey: true, targetTagName: 'BODY' }),
+    false
+  );
+});
+

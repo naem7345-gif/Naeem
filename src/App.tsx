@@ -1,10 +1,8 @@
-/**
- * Spotify Desktop Web Player Replica — Connected to Headphonix v1 Music API
- */
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { HomeFeed } from './components/HomeFeed';
+import { RadioView, LibraryView } from './components/RadioAndLibraryViews';
 import { DetailView } from './components/DetailView';
 import { SearchView } from './components/SearchView';
 import { PlayerControls } from './components/PlayerControls';
@@ -12,7 +10,8 @@ import { NowPlayingDrawer } from './components/NowPlayingDrawer';
 import { LyricsModal } from './components/LyricsModal';
 import { CreatePlaylistModal } from './components/CreatePlaylistModal';
 import { FullPlayerCard } from './components/FullPlayerCard';
-import { Track, Playlist, Album, Artist, ViewState } from './types/spotify';
+import { DownloadsView } from './components/DownloadsView';
+import { Track, Playlist, Album, Artist, ViewState, DownloadedTrackEntry } from './types/spotify';
 import {
   getHomeCatalog,
   getPodcastCatalog,
@@ -20,8 +19,32 @@ import {
   getArtistDetails,
   getAlbumDetails,
   getPlaylistDetails,
+  getCachedTrackStreamCandidates,
+  resolveTrackStreamCandidates,
+  warmTrackStreams,
   DEFAULT_COVER_SVG,
 } from './services/musicApi';
+import {
+  listDownloadedTracks,
+  getOfflineAudioUrl,
+  downloadTrackForOffline,
+  importLocalAudioFiles,
+  removeDownloadedTrack,
+  clearDownloadedTracks,
+  exportDownloadedTrackToDevice,
+} from './services/offlineDownloads';
+import {
+  loadCachedHomeCatalog,
+  loadCachedPodcastCatalog,
+  loadCachedUserLibrary,
+  loadManualOfflinePreference,
+  saveCachedHomeCatalog,
+  saveCachedPodcastCatalog,
+  saveCachedUserLibrary,
+  saveManualOfflinePreference,
+} from './services/offlineCatalogCache';
+import { getOfflineStatusSummary } from './utils/offlineGuiHelpers';
+import { WifiOff, HardDriveDownload, Wifi } from 'lucide-react';
 import { soundEngine } from './services/soundEngine';
 import {
   audioEnhancer,
@@ -33,6 +56,13 @@ import {
   getPreviousTrackIndex,
   generateShuffleIndices,
 } from './utils/audioUtils';
+import {
+  STREAM_PREFETCH_DEFAULTS,
+  StreamPrefetchBuffer,
+  evaluateStreamInstability,
+  extractTimeRanges,
+  pruneStallTimestamps,
+} from './utils/streamPrefetchBuffer';
 
 export default function App() {
   // Navigation & View State
@@ -44,26 +74,63 @@ export default function App() {
   // User Auth State
   const [isLoggedIn, setIsLoggedIn] = useState(true);
 
+  // Cached Offline Catalog Hydration
+  const initialHomeCache = useMemo(() => loadCachedHomeCatalog(), []);
+  const initialPodcastCache = useMemo(() => loadCachedPodcastCatalog(), []);
+  const initialLibraryCache = useMemo(() => loadCachedUserLibrary(), []);
+
   // Live API Catalog State
-  const [catalogTracks, setCatalogTracks] = useState<Track[]>([]);
-  const [freshTracks, setFreshTracks] = useState<Track[]>([]);
-  const [catalogArtists, setCatalogArtists] = useState<Artist[]>([]);
-  const [catalogAlbums, setCatalogAlbums] = useState<Album[]>([]);
-  const [apiPlaylists, setApiPlaylists] = useState<Playlist[]>([]);
-  const [customPlaylists, setCustomPlaylists] = useState<Playlist[]>([]);
-  const [isCatalogLoading, setIsCatalogLoading] = useState<boolean>(true);
+  const [catalogTracks, setCatalogTracks] = useState<Track[]>(() => initialHomeCache?.tracks || []);
+  const [freshTracks, setFreshTracks] = useState<Track[]>(() => initialHomeCache?.freshTracks || []);
+  const [catalogArtists, setCatalogArtists] = useState<Artist[]>(() => initialHomeCache?.artists || []);
+  const [catalogAlbums, setCatalogAlbums] = useState<Album[]>(() => initialHomeCache?.albums || []);
+  const [apiPlaylists, setApiPlaylists] = useState<Playlist[]>(() => initialHomeCache?.playlists || []);
+  const [customPlaylists, setCustomPlaylists] = useState<Playlist[]>(
+    () => initialLibraryCache?.customPlaylists || []
+  );
+  const [recentlyPlayedTracks, setRecentlyPlayedTracks] = useState<Track[]>(
+    () => initialLibraryCache?.recentlyPlayedTracks || []
+  );
+  const [isCatalogLoading, setIsCatalogLoading] = useState<boolean>(
+    () => !initialHomeCache || initialHomeCache.tracks.length === 0
+  );
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   // Live Podcast Catalog State
-  const [podcastEpisodes, setPodcastEpisodes] = useState<Track[]>([]);
-  const [podcastShows, setPodcastShows] = useState<Artist[]>([]);
-  const [podcastPlaylists, setPodcastPlaylists] = useState<Playlist[]>([]);
-  const [isPodcastsLoading, setIsPodcastsLoading] = useState<boolean>(true);
+  const [podcastEpisodes, setPodcastEpisodes] = useState<Track[]>(
+    () => initialPodcastCache?.episodes || []
+  );
+  const [podcastShows, setPodcastShows] = useState<Artist[]>(
+    () => initialPodcastCache?.shows || []
+  );
+  const [podcastPlaylists, setPodcastPlaylists] = useState<Playlist[]>(
+    () => initialPodcastCache?.playlists || []
+  );
+  const [isPodcastsLoading, setIsPodcastsLoading] = useState<boolean>(
+    () => !initialPodcastCache || initialPodcastCache.episodes.length === 0
+  );
   const [podcastsError, setPodcastsError] = useState<string | null>(null);
 
   // Liked Tracks State
-  const [likedTrackIds, setLikedTrackIds] = useState<Set<string>>(new Set());
-  const [likedTrackMap, setLikedTrackMap] = useState<Record<string, Track>>({});
+  const [likedTrackIds, setLikedTrackIds] = useState<Set<string>>(
+    () => new Set(initialLibraryCache?.likedTrackIds || [])
+  );
+  const [likedTrackMap, setLikedTrackMap] = useState<Record<string, Track>>(
+    () => initialLibraryCache?.likedTrackMap || {}
+  );
+
+  // Offline Downloads & Mode State (IndexedDB + Manual Offline Mode)
+  const [downloadedEntries, setDownloadedEntries] = useState<DownloadedTrackEntry[]>([]);
+  const [isDownloadsLoading, setIsDownloadsLoading] = useState<boolean>(true);
+  const [isImportingLocal, setIsImportingLocal] = useState<boolean>(false);
+  const [downloadingProgress, setDownloadingProgress] = useState<Record<string, number>>({});
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [isManualOffline, setIsManualOffline] = useState<boolean>(() =>
+    loadManualOfflinePreference()
+  );
+  const isOfflineMode = !isOnline || isManualOffline;
 
   // Active Playback State
   const [currentTrackList, setCurrentTrackList] = useState<Track[]>([]);
@@ -80,18 +147,74 @@ export default function App() {
   const [isRightDrawerOpen, setIsRightDrawerOpen] = useState<boolean>(false);
   const [isLyricsOpen, setIsLyricsOpen] = useState<boolean>(false);
   const [isFullPlayerOpen, setIsFullPlayerOpen] = useState<boolean>(false);
-  const [isMobileLibraryOpen, setIsMobileLibraryOpen] = useState<boolean>(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [soundPreset, setSoundPreset] = useState<SoundPresetId>('studio');
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const triedFallbackRef = useRef<boolean>(false);
+  const prefetchBufferRef = useRef<StreamPrefetchBuffer | null>(null);
+  const playbackCandidatesRef = useRef<string[]>([]);
+  const playbackCandidateIndexRef = useRef<number>(0);
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  const volumeRef = useRef<number>(volume);
+  const soundPresetRef = useRef<SoundPresetId>(soundPreset);
+  const usingSynthFallbackRef = useRef<boolean>(usingSynthFallback);
+  const repeatModeRef = useRef<'off' | 'all' | 'one'>(repeatMode);
+  const isOfflineModeRef = useRef<boolean>(isOfflineMode);
+  const currentTrackIdRef = useRef<string | null>(null);
+  const pendingSeekRef = useRef<number>(0);
+  const sameUrlRetryUsedRef = useRef<boolean>(false);
+  const endedTrackIdRef = useRef<string | null>(null);
+  const loadedMetadataTrackIdRef = useRef<string | null>(null);
+  const handleNextRef = useRef<() => void>(() => {});
+  const evaluateStreamHealthRef = useRef<(forceRecoveryError?: boolean) => void>(() => {});
+  const resetStreamHealthRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    volumeRef.current = volume;
+  }, [volume]);
+
+  useEffect(() => {
+    soundPresetRef.current = soundPreset;
+  }, [soundPreset]);
+
+  useEffect(() => {
+    usingSynthFallbackRef.current = usingSynthFallback;
+  }, [usingSynthFallback]);
+
+  useEffect(() => {
+    repeatModeRef.current = repeatMode;
+  }, [repeatMode]);
+
+  useEffect(() => {
+    isOfflineModeRef.current = isOfflineMode;
+    if (isOfflineMode) {
+      prefetchBufferRef.current?.reset();
+    }
+  }, [isOfflineMode]);
 
   const currentTrack = currentTrackList[currentTrackIndex] || catalogTracks[0] || null;
+  currentTrackIdRef.current = currentTrack?.id || null;
 
-  // Load initial catalog from Headphonix API
+  const recordPlayedTrack = useCallback((track: Track) => {
+    setRecentlyPlayedTracks((prev) => [
+      track,
+      ...prev.filter((t) => t.id !== track.id),
+    ].slice(0, 16));
+  }, []);
+
+  // Load initial catalog from Spotify API (skip cleanly when offline)
   const loadCatalog = useCallback(async () => {
-    setIsCatalogLoading(true);
+    if (isOfflineMode) {
+      setIsCatalogLoading(false);
+      setCatalogError(null);
+      return;
+    }
+    setIsCatalogLoading((prev) => prev && catalogTracks.length === 0);
     setCatalogError(null);
     try {
       const data = await getHomeCatalog();
@@ -100,8 +223,17 @@ export default function App() {
       setCatalogArtists(data.artists);
       setCatalogAlbums(data.albums);
       setApiPlaylists(data.playlists);
+      saveCachedHomeCatalog({
+        tracks: data.tracks,
+        freshTracks: data.freshTracks || [],
+        artists: data.artists,
+        albums: data.albums,
+        playlists: data.playlists,
+      });
 
       if (data.tracks.length > 0) {
+        warmTrackStreams(data.tracks.slice(0, 6));
+        void resolveTrackStreamCandidates(data.tracks[0]);
         setCurrentTrackList((prev) => (prev.length === 0 ? data.tracks : prev));
         setLikedTrackIds((prev) => {
           if (prev.size > 0) return prev;
@@ -118,35 +250,104 @@ export default function App() {
         });
       }
     } catch (err) {
-      setCatalogError(
-        err instanceof Error ? err.message : 'Unable to connect to Headphonix API.'
-      );
+      if (catalogTracks.length === 0) {
+        setCatalogError(
+          err instanceof Error ? err.message : 'Unable to connect to Spotify API.'
+        );
+      }
     } finally {
       setIsCatalogLoading(false);
     }
-  }, []);
+  }, [isOfflineMode, catalogTracks.length]);
 
   const loadPodcasts = useCallback(async () => {
-    setIsPodcastsLoading(true);
+    if (isOfflineMode) {
+      setIsPodcastsLoading(false);
+      setPodcastsError(null);
+      return;
+    }
+    setIsPodcastsLoading((prev) => prev && podcastEpisodes.length === 0);
     setPodcastsError(null);
     try {
       const data = await getPodcastCatalog();
       setPodcastEpisodes(data.episodes);
       setPodcastShows(data.shows);
       setPodcastPlaylists(data.playlists);
+      saveCachedPodcastCatalog(data);
+      if (data.episodes.length > 0) {
+        warmTrackStreams(data.episodes.slice(0, 4));
+      }
     } catch (err) {
-      setPodcastsError(
-        err instanceof Error ? err.message : 'Unable to fetch podcasts from Headphonix API.'
-      );
+      if (podcastEpisodes.length === 0) {
+        setPodcastsError(
+          err instanceof Error ? err.message : 'Unable to fetch podcasts.'
+        );
+      }
     } finally {
       setIsPodcastsLoading(false);
     }
-  }, []);
+  }, [isOfflineMode, podcastEpisodes.length]);
 
   useEffect(() => {
-    loadCatalog();
-    loadPodcasts();
-  }, [loadCatalog, loadPodcasts]);
+    if (!isOfflineMode) {
+      void loadCatalog();
+      void loadPodcasts();
+    } else {
+      setIsCatalogLoading(false);
+      setIsPodcastsLoading(false);
+    }
+  }, [isOfflineMode]);
+
+  // Persist user library (liked songs, custom playlists, recently played) for offline use
+  useEffect(() => {
+    saveCachedUserLibrary({
+      likedTrackIds: Array.from(likedTrackIds),
+      likedTrackMap,
+      customPlaylists,
+      recentlyPlayedTracks,
+    });
+  }, [likedTrackIds, likedTrackMap, customPlaylists, recentlyPlayedTracks]);
+
+  const handleToggleManualOffline = useCallback(() => {
+    setIsManualOffline((prev) => {
+      const next = !prev;
+      saveManualOfflinePreference(next);
+      return next;
+    });
+  }, []);
+
+  // Hydrate offline downloads from IndexedDB & monitor network connectivity
+  useEffect(() => {
+    let active = true;
+    listDownloadedTracks()
+      .then((items) => {
+        if (!active) return;
+        setDownloadedEntries(items);
+        if (items.length > 0) {
+          setCurrentTrackList((prev) =>
+            prev.length === 0 ? items.map((i) => i.track) : prev
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsDownloadsLoading(false);
+      });
+
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const downloadedTrackIds = useMemo(
+    () => new Set(downloadedEntries.map((e) => e.id)),
+    [downloadedEntries]
+  );
 
   // Build Liked Songs playlist dynamically
   const likedPlaylist: Playlist = useMemo(() => {
@@ -163,14 +364,13 @@ export default function App() {
     return {
       id: 'playlist-liked',
       title: 'Liked Songs',
-      description: 'Your personal collection of saved favorite tracks.',
+      description: 'Your saved favorite tracks.',
       coverUrl: tracks[0]?.coverUrl || DEFAULT_COVER_SVG,
       fallbackCoverUrl: tracks[0]?.fallbackCoverUrl,
       owner: 'Alex',
-      followers: `${tracks.length} tracks`,
+      followers: `${tracks.length} songs`,
       tracks,
       isPinned: true,
-      gradient: 'from-[#450af5] to-[#8e8ee5]',
     };
   }, [likedTrackIds, likedTrackMap, catalogTracks, freshTracks, podcastEpisodes]);
 
@@ -184,79 +384,317 @@ export default function App() {
     [catalogArtists, podcastShows]
   );
 
-  // Enrich active track with synced lyrics & DNA details from /track/:id
+  // Enrich active track with synced lyrics & stream details when online
   useEffect(() => {
     let active = true;
-    if (!currentTrack?.id || currentTrack.syncedLyrics) return;
+    if (
+      !currentTrack?.id ||
+      currentTrack.syncedLyrics ||
+      isOfflineMode ||
+      currentTrack.quality === 'Local File' ||
+      currentTrack.quality === 'Spotify Podcast' ||
+      currentTrack.streamUrl?.includes('type=episode')
+    ) {
+      return;
+    }
 
-    getTrackDetails(currentTrack.id).then((details) => {
-      if (!active || !details) return;
-      setCurrentTrackList((prev) =>
-        prev.map((t) =>
-          t.id === details.id
-            ? {
-                ...t,
-                syncedLyrics: details.syncedLyrics,
-                lyrics: details.lyrics || t.lyrics,
-                dnaSummary: details.dnaSummary || t.dnaSummary,
-                streamUrl: details.streamUrl || t.streamUrl,
-                fallbackStreamUrl: details.fallbackStreamUrl || t.fallbackStreamUrl,
-                duration: details.duration || t.duration,
-              }
-            : t
-        )
-      );
-    });
+    getTrackDetails(currentTrack.id)
+      .then((details) => {
+        if (!active || !details) return;
+        setCurrentTrackList((prev) =>
+          prev.map((t) =>
+            t.id === details.id
+              ? {
+                  ...t,
+                  syncedLyrics: details.syncedLyrics,
+                  lyrics: details.lyrics || t.lyrics,
+                  dnaSummary: details.dnaSummary || t.dnaSummary,
+                  streamUrl: details.streamUrl || t.streamUrl,
+                  fallbackStreamUrl: details.fallbackStreamUrl || t.fallbackStreamUrl,
+                  duration:
+                    loadedMetadataTrackIdRef.current === details.id
+                      ? t.duration
+                      : details.duration || t.duration,
+                }
+              : t
+          )
+        );
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, isOnline]);
 
-  // Manage real HTML5 <audio> element lifecycle + CORS for Web Audio DSP
+  // Close page-blocking overlays when navigating or typing in search
+  useEffect(() => {
+    setIsLyricsOpen(false);
+    setIsFullPlayerOpen(false);
+    setIsMobileMenuOpen(false);
+  }, [viewState.type, viewState.id, viewState.searchQuery]);
+
+  // Manage HTML5 <audio> element lifecycle + adaptive fallback pre-fetch buffer
   useEffect(() => {
     const audio = new Audio();
     audio.crossOrigin = 'anonymous';
-    audio.preload = 'metadata';
+    audio.preload = 'auto';
     audioRef.current = audio;
 
+    const prefetchBuffer = new StreamPrefetchBuffer({
+      maxFallbackCount: STREAM_PREFETCH_DEFAULTS.fallbackCount,
+    });
+    prefetchBufferRef.current = prefetchBuffer;
+
+    let stallTimestamps: number[] = [];
+    let stallStartedAt: number | null = null;
+    let loadStartedAt: number | null = null;
+    let hasReachedCanPlay = false;
+    let lastProgressCheckAt = 0;
+    let startupCheckTimer: number | null = null;
+    let prolongedStallTimer: number | null = null;
+
+    const clearHealthTimers = () => {
+      if (startupCheckTimer !== null) {
+        window.clearTimeout(startupCheckTimer);
+        startupCheckTimer = null;
+      }
+      if (prolongedStallTimer !== null) {
+        window.clearTimeout(prolongedStallTimer);
+        prolongedStallTimer = null;
+      }
+    };
+
+    const resetHealthState = () => {
+      clearHealthTimers();
+      stallTimestamps = [];
+      stallStartedAt = null;
+      loadStartedAt = null;
+      hasReachedCanPlay = false;
+      lastProgressCheckAt = 0;
+    };
+
+    const evaluateAndPrefetchFallbacks = (forceRecoveryError = false) => {
+      const now = Date.now();
+      stallTimestamps = pruneStallTimestamps(stallTimestamps, now);
+      const assessment = evaluateStreamInstability({
+        activeUrl: audio.getAttribute('src'),
+        isPlaying: isPlayingRef.current,
+        isOffline: isOfflineModeRef.current,
+        usingSynthFallback: usingSynthFallbackRef.current,
+        currentTime: audio.currentTime,
+        duration: audio.duration,
+        readyState: audio.readyState,
+        bufferedRanges: extractTimeRanges(audio.buffered),
+        recentStallTimestamps: stallTimestamps,
+        stallStartedAt,
+        loadStartedAt,
+        hasReachedCanPlay,
+        hasRecoveryError: forceRecoveryError,
+        now,
+      });
+
+      if (assessment.unstable) {
+        prefetchBuffer.prefetchNextCandidates(
+          playbackCandidatesRef.current,
+          playbackCandidateIndexRef.current,
+          STREAM_PREFETCH_DEFAULTS.fallbackCount
+        );
+      }
+    };
+
+    const onLoadStart = () => {
+      clearHealthTimers();
+      hasReachedCanPlay = false;
+      stallStartedAt = null;
+      loadStartedAt = Date.now();
+
+      if (audio.getAttribute('src')) {
+        startupCheckTimer = window.setTimeout(() => {
+          startupCheckTimer = null;
+          if (!hasReachedCanPlay && isPlayingRef.current) {
+            evaluateAndPrefetchFallbacks(false);
+          }
+        }, STREAM_PREFETCH_DEFAULTS.slowStartupMs);
+      }
+    };
+
+    const onStreamReady = () => {
+      hasReachedCanPlay = true;
+      stallStartedAt = null;
+      clearHealthTimers();
+    };
+
+    const onStreamPlaying = () => {
+      stallStartedAt = null;
+      if (prolongedStallTimer !== null) {
+        window.clearTimeout(prolongedStallTimer);
+        prolongedStallTimer = null;
+      }
+    };
+
+    const onStreamInstabilityEvent = () => {
+      if (!audio.getAttribute('src') || !isPlayingRef.current) return;
+      const now = Date.now();
+      stallTimestamps = [...pruneStallTimestamps(stallTimestamps, now), now];
+      if (stallStartedAt === null) {
+        stallStartedAt = now;
+      }
+
+      // Immediately pre-load next 2 fallback candidates if repeated stalls threshold is crossed
+      evaluateAndPrefetchFallbacks(false);
+
+      // Schedule prolonged-stall check so a single sustained freeze also triggers fallback pre-loading
+      if (prolongedStallTimer === null) {
+        prolongedStallTimer = window.setTimeout(() => {
+          prolongedStallTimer = null;
+          if (stallStartedAt !== null && isPlayingRef.current) {
+            evaluateAndPrefetchFallbacks(false);
+          }
+        }, STREAM_PREFETCH_DEFAULTS.prolongedStallMs);
+      }
+    };
+
+    const onBufferHealthTick = () => {
+      const now = Date.now();
+      if (now - lastProgressCheckAt < 1000) return;
+      lastProgressCheckAt = now;
+      evaluateAndPrefetchFallbacks(false);
+    };
+
+    evaluateStreamHealthRef.current = evaluateAndPrefetchFallbacks;
+    resetStreamHealthRef.current = resetHealthState;
+
+    audio.addEventListener('loadstart', onLoadStart);
+    audio.addEventListener('canplay', onStreamReady);
+    audio.addEventListener('canplaythrough', onStreamReady);
+    audio.addEventListener('playing', onStreamPlaying);
+    audio.addEventListener('waiting', onStreamInstabilityEvent);
+    audio.addEventListener('stalled', onStreamInstabilityEvent);
+    audio.addEventListener('progress', onBufferHealthTick);
+    audio.addEventListener('timeupdate', onBufferHealthTick);
+
     return () => {
+      clearHealthTimers();
+      audio.removeEventListener('loadstart', onLoadStart);
+      audio.removeEventListener('canplay', onStreamReady);
+      audio.removeEventListener('canplaythrough', onStreamReady);
+      audio.removeEventListener('playing', onStreamPlaying);
+      audio.removeEventListener('waiting', onStreamInstabilityEvent);
+      audio.removeEventListener('stalled', onStreamInstabilityEvent);
+      audio.removeEventListener('progress', onBufferHealthTick);
+      audio.removeEventListener('timeupdate', onBufferHealthTick);
+      prefetchBuffer.dispose();
+      prefetchBufferRef.current = null;
       audio.pause();
-      audio.src = '';
+      audio.removeAttribute('src');
       soundEngine.stop();
     };
   }, []);
 
-  // Load new track source when track ID changes
+  // Load new track source when track ID changes (prefer pre-resolved direct CDN URLs)
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
 
-    triedFallbackRef.current = false;
+    let cancelled = false;
+    playbackCandidatesRef.current = [];
+    playbackCandidateIndexRef.current = 0;
+    pendingSeekRef.current = 0;
+    sameUrlRetryUsedRef.current = false;
+    endedTrackIdRef.current = null;
+    loadedMetadataTrackIdRef.current = null;
+    prefetchBufferRef.current?.reset();
+    resetStreamHealthRef.current();
     setUsingSynthFallback(false);
     soundEngine.stop();
 
-    const src = currentTrack.streamUrl || currentTrack.fallbackStreamUrl || '';
-    if (src) {
+    // Immediately silence and clear previous track so rapid track switches never bleed old audio
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+
+    const tryCandidateAt = (idx: number) => {
+      if (cancelled) return;
+      const list = playbackCandidatesRef.current;
+      const src = list[idx];
+      if (!src) {
+        setUsingSynthFallback(true);
+        return;
+      }
+      playbackCandidateIndexRef.current = idx;
+      prefetchBufferRef.current?.releaseUrl(src);
       audio.src = src;
-      audio.volume = volume;
-      if (isPlaying) {
+      audio.volume = volumeRef.current;
+      if (isPlayingRef.current) {
         audioEnhancer.attachAudioElement(audio);
-        audioEnhancer.setPreset(soundPreset);
-        audio.play().catch(() => {
-          // If blocked or failed, try fallback or synth
-          if (!triedFallbackRef.current && currentTrack.fallbackStreamUrl && src !== currentTrack.fallbackStreamUrl) {
-            triedFallbackRef.current = true;
-            audio.src = currentTrack.fallbackStreamUrl;
-            audio.play().catch(() => setUsingSynthFallback(true));
+        audioEnhancer.setPreset(soundPresetRef.current);
+        audio.play().catch((err) => {
+          if (cancelled || err?.name === 'AbortError') return;
+          evaluateStreamHealthRef.current(true);
+          if (idx + 1 < list.length) {
+            tryCandidateAt(idx + 1);
           } else {
             setUsingSynthFallback(true);
           }
         });
       }
-    } else {
-      setUsingSynthFallback(true);
-    }
+    };
+
+    const startPlaybackFlow = async () => {
+      // 1. Check local IndexedDB offline download first (works even without internet)
+      const offlineBlobUrl = await getOfflineAudioUrl(currentTrack.id);
+      if (cancelled) return;
+      if (offlineBlobUrl) {
+        playbackCandidatesRef.current = [offlineBlobUrl];
+        tryCandidateAt(0);
+        return;
+      }
+
+      // 2. If strictly offline, skip network candidate calls cleanly
+      if (isOfflineMode) {
+        const cachedOnly = getCachedTrackStreamCandidates(currentTrack.id);
+        playbackCandidatesRef.current = cachedOnly;
+        if (cachedOnly.length > 0) {
+          tryCandidateAt(0);
+        } else {
+          setUsingSynthFallback(true);
+        }
+        return;
+      }
+
+      // 3. Fall back to online cached or resolved streaming candidates
+      const cachedList = getCachedTrackStreamCandidates(currentTrack.id);
+      if (cachedList.length > 0) {
+        playbackCandidatesRef.current = cachedList;
+        tryCandidateAt(0);
+        return;
+      }
+
+      const resolvedList = await resolveTrackStreamCandidates(currentTrack).catch(() => []);
+      if (cancelled) return;
+      const fallbackList = Array.from(
+        new Set(
+          [
+            ...resolvedList,
+            currentTrack.streamUrl,
+            currentTrack.fallbackStreamUrl,
+          ].filter((u): u is string => Boolean(u))
+        )
+      );
+      playbackCandidatesRef.current = fallbackList;
+      if (fallbackList.length > 0) {
+        tryCandidateAt(0);
+      } else {
+        setUsingSynthFallback(true);
+      }
+    };
+
+    void startPlaybackFlow();
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentTrack?.id]);
 
   // Sync play/pause state with audio element or synth fallback
@@ -275,10 +713,12 @@ export default function App() {
 
     if (isPlaying) {
       audioEnhancer.attachAudioElement(audio);
-      audioEnhancer.setPreset(soundPreset);
-      if (audio.paused && audio.src) {
-        audio.play().catch(() => {
-          setUsingSynthFallback(true);
+      audioEnhancer.setPreset(soundPresetRef.current);
+      if (audio.paused && audio.getAttribute('src')) {
+        audio.play().catch((err) => {
+          if (err?.name !== 'AbortError') {
+            setUsingSynthFallback(true);
+          }
         });
       }
     } else {
@@ -287,7 +727,7 @@ export default function App() {
     }
   }, [isPlaying, usingSynthFallback, currentTrack?.id]);
 
-  // Sync audio enhancer preset in real time
+  // Sync audio enhancer preset
   useEffect(() => {
     audioEnhancer.setPreset(soundPreset);
   }, [soundPreset]);
@@ -308,10 +748,14 @@ export default function App() {
       isShuffle,
       shuffleQueue
     );
+    const nextItem = currentTrackList[nextIdx];
+    if (nextItem) recordPlayedTrack(nextItem);
     setCurrentTrackIndex(nextIdx);
     setCurrentTime(0);
     setIsPlaying(true);
-  }, [currentTrackIndex, currentTrackList.length, isShuffle, shuffleQueue]);
+  }, [currentTrackIndex, currentTrackList, isShuffle, shuffleQueue, recordPlayedTrack]);
+
+  handleNextRef.current = handleNext;
 
   const handlePrevious = useCallback(() => {
     if (currentTrackList.length === 0) return;
@@ -328,54 +772,160 @@ export default function App() {
       isShuffle,
       shuffleQueue
     );
+    const prevItem = currentTrackList[prevIdx];
+    if (prevItem) recordPlayedTrack(prevItem);
     setCurrentTrackIndex(prevIdx);
     setCurrentTime(0);
     setIsPlaying(true);
-  }, [currentTime, currentTrackIndex, currentTrackList.length, isShuffle, shuffleQueue]);
+  }, [currentTime, currentTrackIndex, currentTrackList, isShuffle, shuffleQueue, recordPlayedTrack]);
 
-  // Attach HTMLAudio events (timeupdate, ended, error)
+  // Attach HTMLAudio events once using refs to avoid listener teardown mid-song
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const onTimeUpdate = () => {
-      if (!usingSynthFallback) {
-        setCurrentTime(Math.floor(audio.currentTime));
-      }
-    };
-
-    const onEnded = () => {
-      if (repeatMode === 'one') {
-        audio.currentTime = 0;
-        setCurrentTime(0);
-        audio.play().catch(() => {});
-      } else {
-        handleNext();
-      }
-    };
-
-    const onError = () => {
-      if (!triedFallbackRef.current && currentTrack?.fallbackStreamUrl && audio.src !== currentTrack.fallbackStreamUrl) {
-        triedFallbackRef.current = true;
-        audio.src = currentTrack.fallbackStreamUrl;
-        if (isPlaying) {
-          audio.play().catch(() => setUsingSynthFallback(true));
+    const tryAdvanceCandidate = (savedTime: number) => {
+      const list = playbackCandidatesRef.current;
+      const nextCandidateIdx = playbackCandidateIndexRef.current + 1;
+      if (nextCandidateIdx < list.length) {
+        sameUrlRetryUsedRef.current = false;
+        pendingSeekRef.current = savedTime > 4 ? savedTime : 0;
+        playbackCandidateIndexRef.current = nextCandidateIdx;
+        const promotedUrl = list[nextCandidateIdx];
+        prefetchBufferRef.current?.releaseUrl(promotedUrl);
+        audio.src = promotedUrl;
+        // Keep the next two fallback candidates pre-loaded after failover
+        evaluateStreamHealthRef.current(true);
+        if (isPlayingRef.current) {
+          audio.play().catch((err) => {
+            if (err?.name !== 'AbortError') {
+              tryAdvanceCandidate(savedTime);
+            }
+          });
         }
       } else {
         setUsingSynthFallback(true);
       }
     };
 
+    const onLoadedMetadata = () => {
+      const actualDur = Number.isFinite(audio.duration) && audio.duration > 1
+        ? Math.round(audio.duration)
+        : 0;
+      const tid = currentTrackIdRef.current;
+
+      if (actualDur > 0 && tid) {
+        loadedMetadataTrackIdRef.current = tid;
+        setCurrentTrackList((prev) =>
+          prev.map((t) =>
+            t.id === tid && Math.abs(t.duration - actualDur) >= 2
+              ? { ...t, duration: actualDur }
+              : t
+          )
+        );
+      }
+
+      if (pendingSeekRef.current > 0) {
+        const targetSeek = pendingSeekRef.current;
+        pendingSeekRef.current = 0;
+        if (actualDur > targetSeek + 4) {
+          try {
+            audio.currentTime = targetSeek;
+            setCurrentTime(targetSeek);
+          } catch {
+            // ignore seek error on non-seekable streams
+          }
+        }
+      }
+    };
+
+    const onTimeUpdate = () => {
+      if (!usingSynthFallbackRef.current) {
+        setCurrentTime(Math.floor(audio.currentTime));
+      }
+    };
+
+    const onEnded = () => {
+      const dur = audio.duration;
+      const cur = audio.currentTime;
+      // Recover if a remote stream ended abnormally early mid-file
+      if (
+        Number.isFinite(dur) &&
+        dur > 25 &&
+        cur > 4 &&
+        cur < dur - 3 &&
+        !sameUrlRetryUsedRef.current &&
+        audio.getAttribute('src')
+      ) {
+        const savedTime = Math.floor(cur);
+        sameUrlRetryUsedRef.current = true;
+        pendingSeekRef.current = savedTime;
+        evaluateStreamHealthRef.current(true);
+        audio.load();
+        if (isPlayingRef.current) {
+          audio.play().catch((err) => {
+            if (err?.name !== 'AbortError') {
+              tryAdvanceCandidate(savedTime);
+            }
+          });
+        }
+        return;
+      }
+
+      const tid = currentTrackIdRef.current;
+      if (tid && endedTrackIdRef.current === tid) {
+        return;
+      }
+      endedTrackIdRef.current = tid;
+
+      if (repeatModeRef.current === 'one') {
+        endedTrackIdRef.current = null;
+        audio.currentTime = 0;
+        setCurrentTime(0);
+        audio.play().catch(() => {});
+      } else {
+        handleNextRef.current();
+      }
+    };
+
+    const onError = () => {
+      const currentSrc = audio.getAttribute('src');
+      if (!currentSrc) return;
+      const savedTime = audio.currentTime > 4 ? Math.floor(audio.currentTime) : 0;
+
+      // Stream failed — immediately pre-load the next two fallback candidates
+      evaluateStreamHealthRef.current(true);
+
+      if (savedTime > 4 && !sameUrlRetryUsedRef.current) {
+        sameUrlRetryUsedRef.current = true;
+        pendingSeekRef.current = savedTime;
+        audio.src = currentSrc;
+        audio.load();
+        if (isPlayingRef.current) {
+          audio.play().catch((err) => {
+            if (err?.name !== 'AbortError') {
+              tryAdvanceCandidate(savedTime);
+            }
+          });
+        }
+        return;
+      }
+
+      tryAdvanceCandidate(savedTime);
+    };
+
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('error', onError);
 
     return () => {
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
-  }, [repeatMode, handleNext, currentTrack?.fallbackStreamUrl, isPlaying, usingSynthFallback]);
+  }, []);
 
   // Timer fallback only if synth fallback is active
   useEffect(() => {
@@ -394,6 +944,13 @@ export default function App() {
   }, [usingSynthFallback, isPlaying, currentTrack, repeatMode, handleNext]);
 
   const handlePlayTrack = (track: Track, newCollection?: Track[]) => {
+    if (currentTrack?.id === track.id) {
+      if (!isPlaying) {
+        recordPlayedTrack(track);
+      }
+      setIsPlaying((prev) => !prev);
+      return;
+    }
     const listToUse = newCollection && newCollection.length > 0 ? newCollection : currentTrackList;
     const index = listToUse.findIndex((t) => t.id === track.id);
     if (index !== -1) {
@@ -407,6 +964,7 @@ export default function App() {
       setCurrentTime(0);
       setIsPlaying(true);
     }
+    recordPlayedTrack(track);
   };
 
   const handlePlayCollection = (collectionTracks: Track[]) => {
@@ -421,6 +979,7 @@ export default function App() {
     setCurrentTrackIndex(0);
     setCurrentTime(0);
     setIsPlaying(true);
+    recordPlayedTrack(collectionTracks[0]);
   };
 
   const handlePlayPlaylist = async (playlist: Playlist) => {
@@ -428,9 +987,13 @@ export default function App() {
       handlePlayCollection(playlist.tracks);
       return;
     }
-    const details = await getPlaylistDetails(playlist.id);
-    if (details && details.tracks.length > 0) {
-      handlePlayCollection(details.tracks);
+    try {
+      const details = await getPlaylistDetails(playlist.id, playlist.title);
+      if (details && details.tracks.length > 0) {
+        handlePlayCollection(details.tracks);
+      }
+    } catch {
+      // ignore transient failure
     }
   };
 
@@ -458,6 +1021,9 @@ export default function App() {
 
   const handlePlayPause = () => {
     if (!currentTrack) return;
+    if (!isPlaying) {
+      recordPlayedTrack(currentTrack);
+    }
     setIsPlaying((prev) => !prev);
   };
 
@@ -519,17 +1085,110 @@ export default function App() {
       coverUrl: seedTracks[0]?.coverUrl || DEFAULT_COVER_SVG,
       fallbackCoverUrl: seedTracks[0]?.fallbackCoverUrl,
       owner: 'Alex',
+      followers: `${seedTracks.length} songs`,
       tracks: seedTracks,
       isCustom: true,
-      gradient: 'from-[#3a2038] to-[#121212]',
     };
     setCustomPlaylists((prev) => [newPlaylist, ...prev]);
     setViewState({ type: 'playlist', id: newPlaylist.id });
   };
 
-  // Keyboard controls
+  const handleDownloadTrack = useCallback(
+    async (track: Track) => {
+      if (!track?.id) return;
+      if (downloadedTrackIds.has(track.id)) return;
+      if (typeof downloadingProgress[track.id] === 'number') return;
+
+      setDownloadingProgress((prev) => ({ ...prev, [track.id]: 5 }));
+      try {
+        const entry = await downloadTrackForOffline(track, (pct) => {
+          setDownloadingProgress((prev) => ({ ...prev, [track.id]: pct }));
+        });
+        setDownloadedEntries((prev) => [
+          entry,
+          ...prev.filter((item) => item.id !== entry.id),
+        ]);
+      } catch {
+        // leave downloadable again on failure
+      } finally {
+        setDownloadingProgress((prev) => {
+          const next = { ...prev };
+          delete next[track.id];
+          return next;
+        });
+      }
+    },
+    [downloadedTrackIds, downloadingProgress]
+  );
+
+  const handleRemoveDownload = useCallback(async (trackId: string) => {
+    await removeDownloadedTrack(trackId);
+    setDownloadedEntries((prev) => prev.filter((item) => item.id !== trackId));
+  }, []);
+
+  const handleClearAllDownloads = useCallback(async () => {
+    await clearDownloadedTracks();
+    setDownloadedEntries([]);
+  }, []);
+
+  const handleImportLocalFiles = useCallback(async (files: FileList | File[]): Promise<number> => {
+    setIsImportingLocal(true);
+    try {
+      const imported = await importLocalAudioFiles(files);
+      if (imported.length > 0) {
+        setDownloadedEntries((prev) => [...imported, ...prev]);
+        setCurrentTrackList((prev) =>
+          prev.length === 0 ? imported.map((item) => item.track) : prev
+        );
+      }
+      return imported.length;
+    } finally {
+      setIsImportingLocal(false);
+    }
+  }, []);
+
+  const handleShufflePlayOffline = useCallback(
+    (tracksToShuffle: Track[]) => {
+      if (tracksToShuffle.length === 0) return;
+      const shuffled = [...tracksToShuffle].sort(() => Math.random() - 0.5);
+      setIsShuffle(true);
+      handlePlayCollection(shuffled);
+    },
+    []
+  );
+
+  // Global keyboard shortcuts & priority-ordered Escape overlay dismissal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isCreateModalOpen) {
+          e.preventDefault();
+          setIsCreateModalOpen(false);
+          return;
+        }
+        if (isFullPlayerOpen) {
+          e.preventDefault();
+          setIsFullPlayerOpen(false);
+          return;
+        }
+        if (isLyricsOpen) {
+          e.preventDefault();
+          setIsLyricsOpen(false);
+          return;
+        }
+        if (isMobileMenuOpen) {
+          e.preventDefault();
+          setIsMobileMenuOpen(false);
+          return;
+        }
+        if (isRightDrawerOpen) {
+          e.preventDefault();
+          setIsRightDrawerOpen(false);
+          return;
+        }
+        return;
+      }
+
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
         return;
       }
@@ -544,7 +1203,15 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNext, handlePrevious]);
+  }, [
+    handleNext,
+    handlePrevious,
+    isCreateModalOpen,
+    isFullPlayerOpen,
+    isLyricsOpen,
+    isMobileMenuOpen,
+    isRightDrawerOpen,
+  ]);
 
   const nextTrackIndex =
     currentTrackList.length > 0
@@ -552,129 +1219,285 @@ export default function App() {
       : 0;
   const nextTrack = currentTrackList[nextTrackIndex] || null;
 
+  // Pre-resolve the upcoming track stream so Skip Next starts immediately
+  useEffect(() => {
+    if (nextTrack && !isOfflineMode && nextTrack.quality !== 'Local File') {
+      void resolveTrackStreamCandidates(nextTrack);
+    }
+  }, [nextTrack?.id, isOfflineMode]);
+
+  const offlineStatus = useMemo(
+    () => getOfflineStatusSummary(isOnline, isManualOffline, downloadedEntries.length),
+    [isOnline, isManualOffline, downloadedEntries.length]
+  );
+
+  const localSearchCatalog = useMemo(
+    () => ({
+      tracks: catalogTracks,
+      artists: allArtists,
+      albums: catalogAlbums,
+      playlists: allPlaylists,
+    }),
+    [catalogTracks, allArtists, catalogAlbums, allPlaylists]
+  );
+
+  const openLyricsOverlay = useCallback(() => {
+    setIsFullPlayerOpen(false);
+    setIsMobileMenuOpen(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsRightDrawerOpen(false);
+    }
+    setIsLyricsOpen(true);
+  }, []);
+
+  const toggleLyricsOverlay = useCallback(() => {
+    setIsFullPlayerOpen(false);
+    setIsMobileMenuOpen(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsRightDrawerOpen(false);
+    }
+    setIsLyricsOpen((prev) => !prev);
+  }, []);
+
+  const openFullPlayerOverlay = useCallback(() => {
+    setIsLyricsOpen(false);
+    setIsMobileMenuOpen(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsRightDrawerOpen(false);
+    }
+    setIsFullPlayerOpen(true);
+  }, []);
+
+  const openCreatePlaylistModal = useCallback(() => {
+    setIsMobileMenuOpen(false);
+    setIsCreateModalOpen(true);
+  }, []);
+
   return (
-    <div className="flex flex-col h-[100dvh] w-screen overflow-hidden bg-[#05070a] text-white font-sans relative isolate">
-      {/* Subtle Ambient Glows for Glassmorphism Refraction (zero-blur radial gradients for 60fps+) */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden -z-10">
-        <div className="absolute -top-44 -left-36 w-[580px] h-[580px] rounded-full bg-[radial-gradient(circle,rgba(30,215,96,0.14)_0%,rgba(30,215,96,0.04)_42%,transparent_72%)]" />
-        <div className="absolute top-1/4 -right-36 w-[640px] h-[640px] rounded-full bg-[radial-gradient(circle,rgba(69,10,245,0.18)_0%,rgba(69,10,245,0.05)_44%,transparent_72%)]" />
-        <div className="absolute -bottom-48 left-1/3 w-[600px] h-[600px] rounded-full bg-[radial-gradient(circle,rgba(13,79,139,0.16)_0%,rgba(13,79,139,0.04)_44%,transparent_72%)]" />
-      </div>
-
-      {/* Top Header */}
-      <Header
-        viewState={viewState}
-        setViewState={setViewState}
-        isLoggedIn={isLoggedIn}
-        setIsLoggedIn={setIsLoggedIn}
-      />
-
-      {/* Main Workspace */}
-      <div className="flex-1 flex flex-col md:flex-row gap-2 md:gap-2.5 px-2 pb-1.5 md:px-2.5 md:pb-2.5 overflow-hidden relative min-h-0">
-        {/* Left Sidebar on Desktop (Hover-shutter), Horizontal Thumb-Zone Dock + Upward Shutter Sheet on Mobile */}
+    <div className="flex flex-col h-[100dvh] w-screen overflow-hidden bg-[#0D1113] text-[#F5F6F5]">
+      {/* Upper Shell: Full-Height Sidebar + Right Workspace (Header + Content + Drawer) */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar
           playlists={allPlaylists}
           artists={allArtists}
-          podcastPlaylists={podcastPlaylists}
-          podcastShows={podcastShows}
           likedCount={likedTrackIds.size}
+          downloadedCount={downloadedEntries.length}
           viewState={viewState}
           setViewState={setViewState}
-          onCreatePlaylist={() => setIsCreateModalOpen(true)}
-          isLoggedIn={isLoggedIn}
-          isMobileOpen={isMobileLibraryOpen}
-          onOpenMobile={() => setIsMobileLibraryOpen(true)}
-          onCloseMobile={() => setIsMobileLibraryOpen(false)}
+          onCreatePlaylist={openCreatePlaylistModal}
+          isMobileOpen={isMobileMenuOpen}
+          onCloseMobile={() => setIsMobileMenuOpen(false)}
+          isOfflineMode={isOfflineMode}
         />
 
-        {/* Center Content View Area */}
-        <main className="order-1 md:order-2 flex-1 flex flex-col min-w-0 min-h-0 h-full relative overflow-hidden rounded-2xl md:rounded-3xl">
-          {viewState.type === 'home' && (
-            <HomeFeed
-              tracks={catalogTracks}
-              freshTracks={freshTracks}
-              artists={catalogArtists}
-              albums={catalogAlbums}
-              playlists={apiPlaylists}
-              likedPlaylist={likedPlaylist}
-              podcastEpisodes={podcastEpisodes}
-              podcastShows={podcastShows}
-              podcastPlaylists={podcastPlaylists}
-              isLoading={isCatalogLoading}
-              isPodcastsLoading={isPodcastsLoading}
-              error={catalogError}
-              podcastsError={podcastsError}
-              onRetry={loadCatalog}
-              onRetryPodcasts={loadPodcasts}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              onPlayTrack={(track, collection) =>
-                handlePlayTrack(track, collection || catalogTracks)
-              }
-              onPlayPlaylist={handlePlayPlaylist}
-              onPlayAlbum={handlePlayAlbum}
-              onPlayArtist={handlePlayArtist}
-              setViewState={setViewState}
-              viewFilterTab={viewState.filterTab}
-            />
-          )}
-
-          {['playlist', 'album', 'artist'].includes(viewState.type) && (
-            <DetailView
-              viewState={viewState}
-              playlists={allPlaylists}
-              albums={catalogAlbums}
-              artists={allArtists}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              onPlayTrack={(track, collection) => handlePlayTrack(track, collection)}
-              onPlayCollection={handlePlayCollection}
-              likedTrackIds={likedTrackIds}
-              onToggleTrackLike={handleToggleLike}
-              setViewState={setViewState}
-            />
-          )}
-
-          {viewState.type === 'search' && (
-            <SearchView
-              viewState={viewState}
-              setViewState={setViewState}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              onPlayTrack={(track, collection) => handlePlayTrack(track, collection)}
-              onPlayArtist={handlePlayArtist}
-              onPlayAlbum={handlePlayAlbum}
-              onPlayPlaylist={handlePlayPlaylist}
-            />
-          )}
-
-          {/* Synchronized Lyrics Overlay */}
-          {isLyricsOpen && (
-            <LyricsModal
-              currentTrack={currentTrack}
-              currentTime={currentTime}
-              onSeek={handleSeek}
-              onClose={() => setIsLyricsOpen(false)}
-            />
-          )}
-        </main>
-
-        {/* Right Now Playing / Queue Drawer */}
-        {isRightDrawerOpen && currentTrack && (
-          <NowPlayingDrawer
-            currentTrack={currentTrack}
-            onClose={() => setIsRightDrawerOpen(false)}
-            isLiked={likedTrackIds.has(currentTrack.id)}
-            onToggleLike={() => handleToggleLike(currentTrack.id)}
-            nextTrack={nextTrack}
-            onPlayNext={handleNext}
-            onPlayTrack={(track) => handlePlayTrack(track)}
-            onOpenLyrics={() => setIsLyricsOpen(true)}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <Header
+            viewState={viewState}
+            setViewState={setViewState}
+            isLoggedIn={isLoggedIn}
+            setIsLoggedIn={setIsLoggedIn}
+            onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+            onCreatePlaylist={openCreatePlaylistModal}
+            soundPreset={soundPreset}
+            onCycleSoundPreset={() => setSoundPreset((prev) => getNextSoundPreset(prev))}
+            isOnline={isOnline}
+            isOfflineMode={isOfflineMode}
+            isManualOffline={isManualOffline}
+            onToggleManualOffline={handleToggleManualOffline}
           />
-        )}
+
+          {offlineStatus.isOfflineMode && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="px-4 sm:px-8 py-2 bg-[#131C1A] border-b border-[#48D990]/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <WifiOff className="w-3.5 h-3.5 text-[#48D990] shrink-0" />
+                <span className="font-semibold text-[#F5F6F5]">{offlineStatus.headline}</span>
+                <span className="text-[#A5ADB0] hidden sm:inline">· {offlineStatus.subtext}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {viewState.type !== 'downloads' && (
+                  <button
+                    type="button"
+                    onClick={() => setViewState({ type: 'downloads' })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#0D1113] font-semibold transition-colors cursor-pointer"
+                  >
+                    <HardDriveDownload className="w-3 h-3" />
+                    <span>Offline Studio</span>
+                  </button>
+                )}
+                {isOnline && isManualOffline && (
+                  <button
+                    type="button"
+                    onClick={handleToggleManualOffline}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#181E21] hover:bg-[#20272A] border border-white/[0.1] text-[#F5F6F5] font-medium transition-colors cursor-pointer"
+                  >
+                    <Wifi className="w-3 h-3 text-[#48D990]" />
+                    <span>Go Online</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 flex min-h-0 overflow-hidden relative">
+            <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
+              {viewState.type === 'home' && (
+                <HomeFeed
+                  tracks={catalogTracks}
+                  freshTracks={freshTracks}
+                  recentlyPlayedTracks={recentlyPlayedTracks}
+                  artists={catalogArtists}
+                  albums={catalogAlbums}
+                  playlists={apiPlaylists}
+                  likedPlaylist={likedPlaylist}
+                  podcastEpisodes={podcastEpisodes}
+                  podcastShows={podcastShows}
+                  podcastPlaylists={podcastPlaylists}
+                  isLoading={isCatalogLoading}
+                  isPodcastsLoading={isPodcastsLoading}
+                  error={catalogError}
+                  podcastsError={podcastsError}
+                  onRetry={loadCatalog}
+                  onRetryPodcasts={loadPodcasts}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  isTrackLiked={(id) => likedTrackIds.has(id)}
+                  onToggleTrackLike={handleToggleLike}
+                  isTrackDownloaded={(id) => downloadedTrackIds.has(id)}
+                  getDownloadProgress={(id) => downloadingProgress[id]}
+                  onDownloadTrack={handleDownloadTrack}
+                  downloadedCount={downloadedEntries.length}
+                  onPlayTrack={(track, collection) =>
+                    handlePlayTrack(track, collection || catalogTracks)
+                  }
+                  onPlayPlaylist={handlePlayPlaylist}
+                  onPlayAlbum={handlePlayAlbum}
+                  onPlayArtist={handlePlayArtist}
+                  setViewState={setViewState}
+                  viewFilterTab={viewState.filterTab}
+                  isOfflineMode={isOfflineMode}
+                />
+              )}
+
+              {viewState.type === 'radio' && (
+                <RadioView
+                  tracks={catalogTracks}
+                  freshTracks={freshTracks}
+                  playlists={apiPlaylists}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  onPlayTrack={(track, collection) =>
+                    handlePlayTrack(track, collection || catalogTracks)
+                  }
+                  onPlayPlaylist={handlePlayPlaylist}
+                  setViewState={setViewState}
+                />
+              )}
+
+              {viewState.type === 'library' && (
+                <LibraryView
+                  songs={[...likedPlaylist.tracks, ...catalogTracks.filter((t) => !likedTrackIds.has(t.id))]}
+                  playlists={allPlaylists}
+                  artists={allArtists}
+                  albums={catalogAlbums}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  onPlayTrack={(track, collection) => handlePlayTrack(track, collection)}
+                  onPlayPlaylist={handlePlayPlaylist}
+                  onPlayArtist={handlePlayArtist}
+                  onPlayAlbum={handlePlayAlbum}
+                  onCreatePlaylist={openCreatePlaylistModal}
+                  setViewState={setViewState}
+                />
+              )}
+
+              {['playlist', 'album', 'artist'].includes(viewState.type) && (
+                <DetailView
+                  viewState={viewState}
+                  playlists={allPlaylists}
+                  albums={catalogAlbums}
+                  artists={allArtists}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  onPlayTrack={(track, collection) => handlePlayTrack(track, collection)}
+                  onPlayCollection={handlePlayCollection}
+                  likedTrackIds={likedTrackIds}
+                  onToggleTrackLike={handleToggleLike}
+                  setViewState={setViewState}
+                />
+              )}
+
+              {viewState.type === 'search' && (
+                <SearchView
+                  viewState={viewState}
+                  setViewState={setViewState}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  onPlayTrack={(track, collection) => handlePlayTrack(track, collection)}
+                  onPlayArtist={handlePlayArtist}
+                  onPlayAlbum={handlePlayAlbum}
+                  onPlayPlaylist={handlePlayPlaylist}
+                  localCatalog={localSearchCatalog}
+                  isOfflineMode={isOfflineMode}
+                  offlineEntries={downloadedEntries}
+                />
+              )}
+
+              {viewState.type === 'downloads' && (
+                <DownloadsView
+                  entries={downloadedEntries}
+                  isLoading={isDownloadsLoading}
+                  isOnline={isOnline}
+                  isOfflineMode={isOfflineMode}
+                  onToggleOfflineMode={handleToggleManualOffline}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  onPlayTrack={(track, collection) => handlePlayTrack(track, collection)}
+                  onPlayAll={handlePlayCollection}
+                  onShufflePlay={handleShufflePlayOffline}
+                  onImportLocalFiles={handleImportLocalFiles}
+                  isImportingLocal={isImportingLocal}
+                  onRemoveDownload={handleRemoveDownload}
+                  onClearAll={handleClearAllDownloads}
+                  onSaveFileToDevice={exportDownloadedTrackToDevice}
+                  setViewState={setViewState}
+                />
+              )}
+
+              {isLyricsOpen && (
+                <LyricsModal
+                  currentTrack={currentTrack}
+                  currentTime={currentTime}
+                  onSeek={handleSeek}
+                  onClose={() => setIsLyricsOpen(false)}
+                />
+              )}
+            </main>
+
+            {isRightDrawerOpen && currentTrack && (
+              <NowPlayingDrawer
+                currentTrack={currentTrack}
+                onClose={() => setIsRightDrawerOpen(false)}
+                isLiked={likedTrackIds.has(currentTrack.id)}
+                onToggleLike={() => handleToggleLike(currentTrack.id)}
+                isDownloaded={downloadedTrackIds.has(currentTrack.id)}
+                downloadProgress={downloadingProgress[currentTrack.id]}
+                onDownloadTrack={() => handleDownloadTrack(currentTrack)}
+                onOpenDownloads={() => setViewState({ type: 'downloads' })}
+                nextTrack={nextTrack}
+                onPlayNext={handleNext}
+                onPlayTrack={(track) => handlePlayTrack(track)}
+                onOpenLyrics={openLyricsOverlay}
+              />
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* Persistent Bottom Playback Controls Bar */}
+      {/* Persistent Bottom Audio Player */}
       <PlayerControls
         currentTrack={currentTrack}
         isPlaying={isPlaying}
@@ -692,10 +1515,17 @@ export default function App() {
         isLiked={currentTrack ? likedTrackIds.has(currentTrack.id) : false}
         onToggleLike={() => currentTrack && handleToggleLike(currentTrack.id)}
         isRightDrawerOpen={isRightDrawerOpen}
-        onToggleRightDrawer={() => setIsRightDrawerOpen((prev) => !prev)}
+        onToggleRightDrawer={() => {
+          setIsFullPlayerOpen(false);
+          setIsMobileMenuOpen(false);
+          if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setIsLyricsOpen(false);
+          }
+          setIsRightDrawerOpen((prev) => !prev);
+        }}
         isLyricsOpen={isLyricsOpen}
-        onToggleLyrics={() => setIsLyricsOpen((prev) => !prev)}
-        onOpenFullPlayer={() => setIsFullPlayerOpen(true)}
+        onToggleLyrics={toggleLyricsOverlay}
+        onOpenFullPlayer={openFullPlayerOverlay}
         soundPreset={soundPreset}
         onCycleSoundPreset={() => setSoundPreset((prev) => getNextSoundPreset(prev))}
         onTrackTitleClick={() => {
@@ -708,9 +1538,11 @@ export default function App() {
             setViewState({ type: 'artist', id: currentTrack.artistId });
           }
         }}
+        viewState={viewState}
+        setViewState={setViewState}
       />
 
-      {/* Medium Bottom-Folded Player Card */}
+      {/* Expanded Full Player Card */}
       {currentTrack && (
         <FullPlayerCard
           isOpen={isFullPlayerOpen}
@@ -743,11 +1575,14 @@ export default function App() {
               setViewState({ type: 'album', id: currentTrack.albumId });
             }
           }}
+          isDownloaded={downloadedTrackIds.has(currentTrack.id)}
+          downloadProgress={downloadingProgress[currentTrack.id]}
+          onDownloadTrack={() => handleDownloadTrack(currentTrack)}
+          onOpenDownloads={() => setViewState({ type: 'downloads' })}
           onClose={() => setIsFullPlayerOpen(false)}
         />
       )}
 
-      {/* Modal Dialog for Creating Playlist */}
       <CreatePlaylistModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}

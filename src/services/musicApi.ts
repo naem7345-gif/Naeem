@@ -206,6 +206,8 @@ export interface SearchResponse {
   artists: Artist[];
   albums: Album[];
   playlists: Playlist[];
+  episodes?: Track[];
+  shows?: Artist[];
 }
 
 export interface HomeCatalog {
@@ -219,20 +221,185 @@ export interface HomeCatalog {
 export const SPOTIFY_API_BASE = '/api/spotify';
 
 const searchCache = new Map<string, SearchResponse>();
+const searchInFlightMap = new Map<string, Promise<SearchResponse>>();
 const trackDetailCache = new Map<string, Track>();
 const relatedCache = new Map<string, Track[]>();
 const artistCache = new Map<string, Artist>();
 const albumCache = new Map<string, Album>();
 const playlistCache = new Map<string, Playlist>();
+const resolvedStreamCache = new Map<string, string>();
+const resolvedStreamCandidatesCache = new Map<string, string[]>();
+const resolvedStreamFlight = new Map<string, Promise<string[]>>();
+const warmedTrackIds = new Set<string>();
 let homeCatalogCache: HomeCatalog | null = null;
 let podcastCatalogCache: PodcastCatalog | null = null;
 
-async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal });
-  if (!res.ok) {
-    throw new Error(`API error ${res.status} for ${url}`);
+async function fetchJson<T>(url: string, signal?: AbortSignal, retries = 1): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { signal });
+      if (res.ok) {
+        return res.json() as Promise<T>;
+      }
+      if (res.status < 500 && res.status !== 429) {
+        throw new Error(`API error ${res.status} for ${url}`);
+      }
+      lastError = new Error(`API error ${res.status} for ${url}`);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastError = err;
+    }
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
-  return res.json() as Promise<T>;
+  throw lastError instanceof Error ? lastError : new Error(`Failed to fetch ${url}`);
+}
+
+function isEpisodeTrack(track: Pick<Track, 'quality' | 'streamUrl'>): boolean {
+  return (
+    track.quality === 'Spotify Podcast' ||
+    Boolean(track.streamUrl && track.streamUrl.includes('type=episode'))
+  );
+}
+
+export function getCachedTrackStreamUrl(trackId: string): string | null {
+  return resolvedStreamCache.get(trackId) || null;
+}
+
+export function getCachedTrackStreamCandidates(trackId: string): string[] {
+  return resolvedStreamCandidatesCache.get(trackId) || [];
+}
+
+function isResolvedPlayableStreamUrl(u: unknown): u is string {
+  if (typeof u !== 'string') return false;
+  const trimmed = u.trim();
+  return (
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('/api/spotify/stream/sc') ||
+    trimmed.startsWith('/api/spotify/stream/proxy')
+  );
+}
+
+export async function resolveTrackStreamCandidates(
+  track: Pick<
+    Track,
+    'id' | 'title' | 'artist' | 'streamUrl' | 'fallbackStreamUrl' | 'quality' | 'duration'
+  >
+): Promise<string[]> {
+  if (!track?.id) return [];
+  const cachedList = resolvedStreamCandidatesCache.get(track.id);
+  if (cachedList && cachedList.length > 0) return cachedList;
+
+  if (
+    track.streamUrl &&
+    (/^https?:\/\//i.test(track.streamUrl) ||
+      track.streamUrl.startsWith('/api/spotify/stream/sc') ||
+      track.streamUrl.startsWith('/api/spotify/stream/proxy'))
+  ) {
+    const directList = Array.from(
+      new Set([track.streamUrl, track.fallbackStreamUrl].filter(isResolvedPlayableStreamUrl))
+    );
+    resolvedStreamCache.set(track.id, directList[0]);
+    resolvedStreamCandidatesCache.set(track.id, directList);
+    return directList;
+  }
+
+  const inFlight = resolvedStreamFlight.get(track.id);
+  if (inFlight) return inFlight;
+
+  const qs = new URLSearchParams({
+    id: track.id,
+    title: track.title || '',
+    artist: track.artist || '',
+  });
+  if (typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0) {
+    qs.set('duration', String(Math.round(track.duration)));
+  }
+  if (isEpisodeTrack(track)) {
+    qs.set('type', 'episode');
+  }
+  if (track.fallbackStreamUrl && /^https?:\/\//i.test(track.fallbackStreamUrl)) {
+    qs.set('preview', track.fallbackStreamUrl);
+  }
+
+  const promise = (async (): Promise<string[]> => {
+    try {
+      const res = await fetch(`${SPOTIFY_API_BASE}/stream/url?${qs.toString()}`);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          streamUrl?: string | null;
+          fallbackStreamUrl?: string | null;
+          candidates?: string[];
+        };
+        const rawList = [
+          json?.streamUrl,
+          json?.fallbackStreamUrl,
+          ...(Array.isArray(json?.candidates) ? json.candidates : []),
+          track.fallbackStreamUrl,
+        ];
+        const unique = Array.from(new Set(rawList.filter(isResolvedPlayableStreamUrl)));
+        if (unique.length > 0) {
+          resolvedStreamCache.set(track.id, unique[0]);
+          resolvedStreamCandidatesCache.set(track.id, unique);
+          return unique;
+        }
+      }
+    } catch {
+      // fall through
+    }
+    if (track.fallbackStreamUrl && /^https?:\/\//i.test(track.fallbackStreamUrl)) {
+      const fb = [track.fallbackStreamUrl];
+      resolvedStreamCache.set(track.id, fb[0]);
+      resolvedStreamCandidatesCache.set(track.id, fb);
+      return fb;
+    }
+    return [];
+  })();
+
+  resolvedStreamFlight.set(track.id, promise);
+  try {
+    return await promise;
+  } finally {
+    resolvedStreamFlight.delete(track.id);
+  }
+}
+
+export async function resolveTrackStreamUrl(
+  track: Pick<
+    Track,
+    'id' | 'title' | 'artist' | 'streamUrl' | 'fallbackStreamUrl' | 'quality' | 'duration'
+  >
+): Promise<string | null> {
+  const candidates = await resolveTrackStreamCandidates(track);
+  return candidates[0] || null;
+}
+
+export function warmTrackStreams(tracks: Track[]): void {
+  const toWarm = tracks
+    .filter((t) => t?.id && !warmedTrackIds.has(t.id) && !resolvedStreamCache.has(t.id))
+    .slice(0, 6);
+  if (toWarm.length === 0) return;
+
+  for (const t of toWarm) {
+    warmedTrackIds.add(t.id);
+  }
+
+  void fetch(`${SPOTIFY_API_BASE}/stream/warm`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      tracks: toWarm.map((t) => ({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        duration: t.duration,
+        fallbackStreamUrl: t.fallbackStreamUrl,
+        type: isEpisodeTrack(t) ? 'episode' : 'track',
+      })),
+    }),
+  }).catch(() => {});
 }
 
 export async function searchMusic(
@@ -248,20 +415,40 @@ export async function searchMusic(
   const cached = searchCache.get(cacheKey);
   if (cached) return cached;
 
-  const json = await fetchJson<Partial<SearchResponse>>(
-    `${SPOTIFY_API_BASE}/search?q=${encodeURIComponent(trimmed)}&limit=24`,
-    signal
-  );
+  if (!signal) {
+    const existing = searchInFlightMap.get(cacheKey);
+    if (existing) return existing;
+  }
 
-  const result: SearchResponse = {
-    tracks: dedupeById(Array.isArray(json?.tracks) ? json.tracks : []),
-    artists: dedupeById(Array.isArray(json?.artists) ? json.artists : []),
-    albums: dedupeById(Array.isArray(json?.albums) ? json.albums : []),
-    playlists: dedupeById(Array.isArray(json?.playlists) ? json.playlists : []),
-  };
+  const promise = (async () => {
+    const json = await fetchJson<Partial<SearchResponse>>(
+      `${SPOTIFY_API_BASE}/search?q=${encodeURIComponent(trimmed)}&limit=24`,
+      signal
+    );
 
-  searchCache.set(cacheKey, result);
-  return result;
+    const result: SearchResponse = {
+      tracks: dedupeById(Array.isArray(json?.tracks) ? json.tracks : []),
+      artists: dedupeById(Array.isArray(json?.artists) ? json.artists : []),
+      albums: dedupeById(Array.isArray(json?.albums) ? json.albums : []),
+      playlists: dedupeById(Array.isArray(json?.playlists) ? json.playlists : []),
+      episodes: dedupeById(Array.isArray(json?.episodes) ? json.episodes : []),
+      shows: dedupeById(Array.isArray(json?.shows) ? json.shows : []),
+    };
+
+    searchCache.set(cacheKey, result);
+    return result;
+  })();
+
+  if (!signal) {
+    searchInFlightMap.set(cacheKey, promise);
+  }
+  try {
+    return await promise;
+  } finally {
+    if (!signal) {
+      searchInFlightMap.delete(cacheKey);
+    }
+  }
 }
 
 export async function getTrackDetails(trackId: string): Promise<Track | null> {
@@ -332,14 +519,18 @@ export async function getAlbumDetails(albumId: string): Promise<Album | null> {
   }
 }
 
-export async function getPlaylistDetails(playlistId: string): Promise<Playlist | null> {
+export async function getPlaylistDetails(
+  playlistId: string,
+  fallbackTitle?: string
+): Promise<Playlist | null> {
   if (!playlistId) return null;
   const cached = playlistCache.get(playlistId);
   if (cached) return cached;
 
   try {
+    const qs = fallbackTitle ? `?title=${encodeURIComponent(fallbackTitle)}` : '';
     const json = await fetchJson<{ data?: Playlist }>(
-      `${SPOTIFY_API_BASE}/playlist/${encodeURIComponent(playlistId)}`
+      `${SPOTIFY_API_BASE}/playlist/${encodeURIComponent(playlistId)}${qs}`
     );
     if (!json?.data) return null;
     playlistCache.set(playlistId, json.data);
@@ -474,7 +665,7 @@ export const PODCAST_SEED_QUERIES = [
 ];
 
 const PODCAST_KEYWORDS =
-  /\b(podcast|episode|speech|story|stories|nsdr|geeta|gita|motivation|motivational|talk|talks|chapter|chapters|kahani|kahaniya|audiobook|true crime|huberman|sadhguru|panchatantra|meditation|ramayan)\b/i;
+  /(पॉडकास्ट|पोडकास्ट|कहानी|कहानियां|भगवद\s*गीता|गीता|महाभारत|चाणक्य|मोटिवेशन)|\b(podcast|podcasts|episode|episodes|speech|story|stories|nsdr|geeta|gita|motivation|motivational|talk|talks|chapter|chapters|kahani|kahaniya|audiobook|true crime|huberman|sadhguru|panchatantra|meditation|ramayan|ranveer|allahbadia|beerbiceps|raj shamani|rogan|trs)\b/i;
 
 const HINDI_STORY_SCRIPT_PATTERN = /[\u0900-\u097F]/;
 
@@ -489,6 +680,7 @@ export function scorePodcastEpisode(track: Track): number {
   const haystack = `${track.title} ${track.artist} ${track.album}`;
 
   let score = 0;
+  if (isEpisodeTrack(track)) score += 320;
   if (PODCAST_KEYWORDS.test(haystack)) score += 300;
   if (HINDI_STORY_SCRIPT_PATTERN.test(track.title)) score += 350;
   if (/\b(episode|ep\.?\s*\d+|speech|nsdr|geeta|gita|chapter)\b/i.test(track.title)) score += 250;
@@ -496,10 +688,10 @@ export function scorePodcastEpisode(track: Track): number {
   else if (track.duration >= 180) score += 80;
   if (isValidArtworkUrl(track.coverUrl)) score += 100;
 
-  if (titleLower === 'podcast' && track.duration < 240) {
+  if (!isEpisodeTrack(track) && titleLower === 'podcast' && track.duration < 240) {
     score -= 400;
   }
-  if (/\b(remix|lofi|edm|chillout|workout music)\b/i.test(haystack)) {
+  if (!isEpisodeTrack(track) && /\b(remix|lofi|edm|chillout|workout music)\b/i.test(haystack)) {
     score -= 350;
   }
 
@@ -511,14 +703,17 @@ export function isPodcastShowArtist(artist: Artist): boolean {
   if (EXCLUDED_PODCAST_ARTIST_PATTERN.test(artist.name)) return false;
   if (TRIBUTE_NAME_PATTERN.test(artist.name)) return false;
   return (
+    artist.monthlyListeners === 'Spotify Podcast' ||
+    artist.bio.includes(' — Podcast by ') ||
     PODCAST_KEYWORDS.test(artist.name) ||
     PODCAST_KEYWORDS.test(artist.bio) ||
-    /\b(huberman|sadhguru|rogan|garage|rohn|peterson|shailendra|apurva|raj shamani)\b/i.test(artist.name)
+    /\b(huberman|sadhguru|rogan|garage|rohn|peterson|shailendra|apurva|raj shamani|ranveer|allahbadia|beerbiceps)\b/i.test(artist.name)
   );
 }
 
 export function isPodcastPlaylist(playlist: Playlist): boolean {
   if (!isValidArtworkUrl(playlist.coverUrl)) return false;
+  if (playlist.isPodcast) return true;
   if (playlist.id.startsWith('pl-radio-')) return false;
   if (EXCLUDED_PODCAST_PLAYLIST_PATTERN.test(playlist.title)) return false;
   return PODCAST_KEYWORDS.test(playlist.title) || PODCAST_KEYWORDS.test(playlist.description);

@@ -228,3 +228,59 @@ test('deriveTotpKey and generateTotp produce deterministic 6-digit OTP', () => {
   assert.match(code1, /^\d{6}$/);
   assert.equal(code1, code2);
 });
+
+test('normalizeSpotifyPathfinderPlaylist and normalizeSpotifyEmbedEntity handle Episode items as Spotify Podcasts', () => {
+  const playlist = normalizeSpotifyPathfinderPlaylist({
+    uri: 'spotify:playlist:37i9dQZF1DWWsy1YQXcl7Y',
+    name: 'Best of: The Ranveer Show',
+    ownerV2: { data: { name: 'Spotify' } },
+    images: { items: [{ sources: [{ url: 'https://i.scdn.co/image/trs.jpg' }] }] },
+    content: {
+      items: [
+        {
+          itemV2: {
+            data: {
+              __typename: 'Episode',
+              uri: 'spotify:episode:4yLW7LyxmLjyi9KExsJzEM',
+              name: 'The Ranveer Show Episode 392',
+              duration: { totalMilliseconds: 3200000 },
+              podcastV2: {
+                data: {
+                  uri: 'spotify:show:6ZcvVBPQ2ToLXEWVbaw59P',
+                  name: 'The Ranveer Show',
+                  coverArt: { sources: [{ width: 640, url: 'https://i.scdn.co/image/show.jpg' }] },
+                },
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+
+  assert.ok(playlist);
+  assert.equal(playlist.tracks.length, 1);
+  assert.equal(playlist.tracks[0].artist, 'The Ranveer Show');
+  assert.equal(playlist.tracks[0].artistId, '6ZcvVBPQ2ToLXEWVbaw59P');
+  assert.equal(playlist.tracks[0].quality, 'Spotify Podcast');
+  assert.ok(playlist.tracks[0].streamUrl?.includes('type=episode'));
+
+  const embedShow = normalizeSpotifyEmbedEntity({
+    type: 'show',
+    id: '79CkJF3UJTHFV8Dse3Oy0P',
+    name: 'Huberman Lab',
+    subtitle: 'Scicomm Media',
+    trackList: [
+      {
+        uri: 'spotify:episode:3TxjF2mZy9S9I9GL5eZ8sq',
+        title: 'Sleep Toolkit',
+        subtitle: 'Huberman Lab',
+        duration: 5400000,
+        audioPreview: { url: 'https://p.scdn.co/mp3-preview/sleep' },
+      },
+    ],
+  });
+  assert.ok(embedShow);
+  assert.equal(embedShow.tracks[0].quality, 'Spotify Podcast');
+  assert.ok(embedShow.tracks[0].streamUrl?.includes('type=episode'));
+});

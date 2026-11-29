@@ -387,7 +387,7 @@ export const ALBUMS: Album[] = [
     id: 'album-rosie',
     title: 'rosie',
     artist: 'ROSÉ',
-    coverUrl: 'https://images.unsplash.com/photo-1520523839898-507125cd53c1?w=400&auto=format&fit=crop&q=80',
+    coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400&auto=format&fit=crop&q=80',
     year: 2024,
     tracks: [TRACKS[10]],
     ambientColor: '#4f1c2b',
@@ -473,6 +473,7 @@ export const PLAYLISTS: Playlist[] = [
 export const CATEGORIES: Category[] = [
   { id: 'cat-music', title: 'Music', color: '#dc148c', coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-podcasts', title: 'Podcasts', color: '#006450', coverUrl: 'https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=300&auto=format&fit=crop&q=80' },
+  { id: 'cat-phonk', title: 'Phonk', color: '#8c1932', coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-live', title: 'Live Events', color: '#8400e7', coverUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-madeforyou', title: 'Made For You', color: '#1e3264', coverUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-newreleases', title: 'New Releases', color: '#e8115b', coverUrl: 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=300&auto=format&fit=crop&q=80' },
@@ -480,9 +481,9 @@ export const CATEGORIES: Category[] = [
   { id: 'cat-hiphop', title: 'Hip-Hop', color: '#bc5900', coverUrl: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-rock', title: 'Rock', color: '#e91429', coverUrl: 'https://images.unsplash.com/photo-1465847899084-d164df4dedc6?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-latin', title: 'Latin', color: '#e1118c', coverUrl: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&auto=format&fit=crop&q=80' },
-  { id: 'cat-charts', title: 'Charts', color: '#8d67ab', coverUrl: 'https://images.unsplash.com/photo-1520523839898-507125cd53c1?w=300&auto=format&fit=crop&q=80' },
+  { id: 'cat-charts', title: 'Charts', color: '#8d67ab', coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-dance', title: 'Dance / Electronic', color: '#d84000', coverUrl: 'https://images.unsplash.com/photo-1487180144351-b8472da7d491?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-mood', title: 'Mood', color: '#e1118c', coverUrl: 'https://images.unsplash.com/photo-1511735111819-9a3f7709049c?w=300&auto=format&fit=crop&q=80' },
-  { id: 'cat-chill', title: 'Chill', color: '#477d95', coverUrl: 'https://images.unsplash.com/photo-1445985543469-221e57446370?w=300&auto=format&fit=crop&q=80' },
+  { id: 'cat-chill', title: 'Chill', color: '#477d95', coverUrl: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&auto=format&fit=crop&q=80' },
   { id: 'cat-workout', title: 'Workout', color: '#777777', coverUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80' },
 ];
