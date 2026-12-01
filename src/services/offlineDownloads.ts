@@ -247,7 +247,10 @@ export async function downloadTrackForOffline(
 
   onProgress?.(5);
 
-  const cachedCandidates = getCachedTrackStreamCandidates(track.id);
+  const cachedCandidates = getCachedTrackStreamCandidates(track.id, {
+    expectedDurationSec: track.duration,
+    allowPreviewOnly: false,
+  });
   const candidates =
     cachedCandidates.length > 0
       ? cachedCandidates
@@ -272,6 +275,7 @@ export async function downloadTrackForOffline(
   if (
     candidates[0] &&
     (/^https:\/\//i.test(candidates[0]) ||
+      candidates[0].startsWith('/api/spotify/stream/gd') ||
       candidates[0].startsWith('/api/spotify/stream/sc') ||
       candidates[0].startsWith('/api/spotify/stream/proxy'))
   ) {

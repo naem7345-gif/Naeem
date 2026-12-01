@@ -31,6 +31,7 @@ interface SidebarLibraryRow {
   id: string;
   title: string;
   subtitle: string;
+  kind: 'artist' | 'playlist';
   imageUrl?: string;
   fallbackImageUrl?: string;
   target: ViewState;
@@ -63,6 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: `artist-${artist.id}`,
       title: artist.name,
       subtitle: 'Artist',
+      kind: 'artist',
       imageUrl: artist.avatarUrl,
       fallbackImageUrl: artist.fallbackAvatarUrl,
       target: { type: 'artist', id: artist.id },
@@ -76,13 +78,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         id: `playlist-${pl.id}`,
         title: pl.title,
         subtitle: pl.followers ? `Playlist · ${pl.followers}` : `Playlist · ${pl.owner}`,
+        kind: 'playlist',
         imageUrl: pl.coverUrl,
         fallbackImageUrl: pl.fallbackCoverUrl,
         target: { type: 'playlist', id: pl.id },
         isActive: viewState.type === 'playlist' && viewState.id === pl.id,
       }));
 
-    // Interleave top artists first (matching reference layout), then playlists
     return [...artistRows, ...playlistRows];
   }, [artists, playlists, viewState.type, viewState.id]);
 
@@ -137,7 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const renderSidebarBody = (collapsed: boolean, mobileDrawer = false) => (
-    <div className="flex flex-col h-full min-h-0 bg-[#101719] select-none">
+    <div className="flex flex-col h-full min-h-0 bg-[#0D1215] select-none">
       {/* Brand Row */}
       <div
         className={`h-16 sm:h-[68px] flex items-center shrink-0 ${
@@ -151,23 +153,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
             collapsed ? 'justify-center' : ''
           }`}
         >
-          {/* Minimalist audio waveform mark */}
+          {/* Minimalist studio audio waveform mark */}
           <span
             aria-hidden="true"
-            className="w-7 h-7 flex items-center justify-center gap-[3px] shrink-0"
+            className="w-8 h-8 rounded-[10px] bg-[#48D990]/[0.12] border border-[#48D990]/25 flex items-center justify-center gap-[2.5px] shrink-0 transition-colors duration-150 group-hover:bg-[#48D990]/[0.18]"
           >
-            <span className="w-[3px] h-2.5 rounded-full bg-[#48D990]" />
-            <span className="w-[3px] h-5 rounded-full bg-[#48D990]" />
-            <span className="w-[3px] h-3.5 rounded-full bg-[#48D990]" />
-            <span className="w-[3px] h-4 rounded-full bg-[#48D990]" />
+            <span className="w-[2.5px] h-2.5 rounded-full bg-[#48D990]" />
+            <span className="w-[2.5px] h-4 rounded-full bg-[#48D990]" />
+            <span className="w-[2.5px] h-3 rounded-full bg-[#48D990]" />
+            <span className="w-[2.5px] h-3.5 rounded-full bg-[#48D990]" />
           </span>
+          {!collapsed && (
+            <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-[#F4F6F7] truncate">
+              Rhythma
+            </span>
+          )}
         </button>
 
         {mobileDrawer ? (
           <button
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#747F83] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#727E84] hover:text-[#F4F6F7] hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -177,7 +184,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => setIsCollapsed(true)}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
-              className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#747F83] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#727E84] hover:text-[#F4F6F7] hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
               <ChevronsLeft className="w-4 h-4" />
             </button>
@@ -191,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => setIsCollapsed(false)}
             aria-label="Expand sidebar"
             title="Expand sidebar"
-            className="w-10 h-8 rounded-[8px] flex items-center justify-center text-[#747F83] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="w-10 h-8 rounded-[8px] flex items-center justify-center text-[#727E84] hover:text-[#F4F6F7] hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <ChevronsRight className="w-4 h-4" />
           </button>
@@ -199,7 +206,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       {/* Primary Navigation */}
-      <nav aria-label="Main navigation" className="px-3 space-y-1 shrink-0">
+      <nav aria-label="Main navigation" className="px-3 space-y-0.5 shrink-0">
         {primaryNav.map((item) => {
           const Icon = item.icon;
           return (
@@ -207,17 +214,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               key={item.id}
               onClick={item.onClick}
               title={collapsed ? item.label : undefined}
-              className={`w-full flex items-center gap-3 h-10 rounded-[10px] text-[14px] font-medium transition-colors duration-150 cursor-pointer ${
+              className={`w-full flex items-center gap-3 h-10 rounded-[10px] text-[13.5px] font-medium transition-colors duration-150 cursor-pointer ${
                 collapsed ? 'justify-center px-0' : 'px-3'
               } ${
                 item.isActive
-                  ? 'bg-[#48D990]/[0.12] text-[#F5F6F5]'
-                  : 'text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.04]'
+                  ? 'bg-white/[0.08] text-[#F4F6F7] font-semibold'
+                  : 'text-[#A6B0B5] hover:text-[#F4F6F7] hover:bg-white/[0.04]'
               }`}
             >
               <Icon
-                className={`w-[18px] h-[18px] shrink-0 ${
-                  item.isActive ? 'text-[#48D990]' : 'text-[#A5ADB0]'
+                className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+                  item.isActive ? 'text-[#48D990]' : 'text-[#879399]'
                 }`}
               />
               {!collapsed && <span className="truncate">{item.label}</span>}
@@ -225,7 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
 
-        <div className="my-3 mx-1 border-t border-white/[0.07]" />
+        <div className="my-3 mx-2 border-t border-white/[0.06]" />
 
         {secondaryNav.map((item) => {
           const Icon = item.icon;
@@ -234,24 +241,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               key={item.id}
               onClick={item.onClick}
               title={collapsed ? item.label : undefined}
-              className={`w-full flex items-center justify-between gap-2 h-10 rounded-[10px] text-[14px] font-medium transition-colors duration-150 cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 h-10 rounded-[10px] text-[13.5px] font-medium transition-colors duration-150 cursor-pointer ${
                 collapsed ? 'justify-center px-0' : 'px-3'
               } ${
                 item.isActive
-                  ? 'bg-[#48D990]/[0.12] text-[#F5F6F5]'
-                  : 'text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-white/[0.04]'
+                  ? 'bg-white/[0.08] text-[#F4F6F7] font-semibold'
+                  : 'text-[#A6B0B5] hover:text-[#F4F6F7] hover:bg-white/[0.04]'
               }`}
             >
               <span className="flex items-center gap-3 min-w-0">
                 <Icon
-                  className={`w-[18px] h-[18px] shrink-0 ${
-                    item.isActive ? 'text-[#48D990]' : 'text-[#A5ADB0]'
+                  className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+                    item.isActive ? 'text-[#48D990]' : 'text-[#879399]'
                   }`}
                 />
                 {!collapsed && <span className="truncate">{item.label}</span>}
               </span>
               {!collapsed && item.badge && (
-                <span className="text-[11px] font-medium text-[#747F83] tabular-nums shrink-0">
+                <span className="text-[11px] font-mono-tabular text-[#727E84] shrink-0">
                   {item.badge}
                 </span>
               )}
@@ -264,7 +271,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="mt-5 flex-1 min-h-0 flex flex-col">
         {!collapsed ? (
           <div className="px-4 pb-2 flex items-center justify-between shrink-0">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#747F83]">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#727E84]">
               Your Library
             </span>
             <button
@@ -274,7 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               aria-label="Create playlist"
               title="Create playlist"
-              className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#747F83] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#727E84] hover:text-[#F4F6F7] hover:bg-white/[0.07] transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -285,7 +292,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={onCreatePlaylist}
               aria-label="Create playlist"
               title="Create playlist"
-              className="w-9 h-9 rounded-[8px] flex items-center justify-center text-[#747F83] hover:text-[#F5F6F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-[8px] flex items-center justify-center text-[#727E84] hover:text-[#F4F6F7] hover:bg-white/[0.07] transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -298,32 +305,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
               key={row.id}
               onClick={() => navigate(row.target)}
               title={collapsed ? `${row.title} — ${row.subtitle}` : undefined}
-              className={`w-full flex items-center gap-3 p-1.5 rounded-[10px] text-left transition-colors duration-150 cursor-pointer ${
+              className={`w-full flex items-center gap-3 p-1.5 rounded-[10px] text-left transition-colors duration-150 cursor-pointer group ${
                 collapsed ? 'justify-center' : ''
               } ${
                 row.isActive
                   ? 'bg-white/[0.08]'
-                  : 'hover:bg-white/[0.05]'
+                  : 'hover:bg-white/[0.045]'
               }`}
             >
-              <div className="w-11 h-11 rounded-[8px] overflow-hidden bg-[#181E21] shrink-0">
+              <div
+                className={`w-10 h-10 overflow-hidden bg-[#181E21] ring-1 ring-white/[0.09] shrink-0 ${
+                  row.kind === 'artist' ? 'rounded-full' : 'rounded-[8px]'
+                }`}
+              >
                 <CoverArt
                   src={row.imageUrl}
                   fallbackSrc={row.fallbackImageUrl}
                   alt={row.title}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
                 />
               </div>
               {!collapsed && (
                 <div className="min-w-0 flex-1">
                   <p
                     className={`text-[13px] font-medium truncate ${
-                      row.isActive ? 'text-[#48D990]' : 'text-[#F5F6F5]'
+                      row.isActive ? 'text-[#48D990]' : 'text-[#F4F6F7]'
                     }`}
                   >
                     {row.title}
                   </p>
-                  <p className="text-[12px] text-[#747F83] truncate mt-0.5">
+                  <p className="text-[11.5px] text-[#727E84] truncate mt-0.5">
                     {row.subtitle}
                   </p>
                 </div>
@@ -340,8 +351,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Sidebar navigation"
-        className={`hidden md:flex flex-col shrink-0 h-full border-r border-white/[0.07] bg-[#101719] transition-[width] duration-200 ease-out overflow-hidden ${
-          isCollapsed ? 'w-[76px]' : 'w-[254px]'
+        className={`hidden md:flex flex-col shrink-0 h-full border-r border-white/[0.06] bg-[#0D1215] transition-[width] duration-200 ease-out overflow-hidden ${
+          isCollapsed ? 'w-[76px]' : 'w-[256px]'
         }`}
       >
         {renderSidebarBody(isCollapsed, false)}
@@ -351,7 +362,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {isMobileOpen && (
         <div
           onClick={onCloseMobile}
-          className="md:hidden fixed inset-0 z-[60] bg-black/70 flex"
+          className="md:hidden fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex"
         >
           <aside
             onClick={(e) => e.stopPropagation()}

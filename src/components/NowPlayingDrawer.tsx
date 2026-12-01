@@ -76,26 +76,31 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[60] bg-black/70 flex justify-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent"
+      className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex justify-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none"
     >
       <aside
         onClick={(e) => e.stopPropagation()}
         aria-label="Queue and track details"
-        className="animate-drawer-right w-full max-w-[340px] lg:w-[320px] h-full bg-[#101719] border-l border-white/[0.08] p-4 flex flex-col gap-4 overflow-y-auto no-scrollbar select-none shrink-0"
+        className="animate-drawer-right w-full max-w-[340px] lg:w-[324px] h-full bg-[#0D1215] border-l border-white/[0.07] p-4 flex flex-col gap-4 overflow-y-auto no-scrollbar select-none shrink-0"
       >
-        <div className="flex items-center justify-between text-[#F5F6F5]">
-          <h2 className="font-semibold text-sm truncate pr-2">{currentTrack.album}</h2>
+        <div className="flex items-center justify-between text-[#F4F6F7]">
+          <div className="min-w-0 pr-2">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#727E84]">
+              Now Playing
+            </p>
+            <h2 className="font-semibold text-[13.5px] truncate mt-0.5">{currentTrack.album}</h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close queue panel"
-            className="p-1.5 hover:bg-white/[0.07] rounded-lg text-[#747F83] hover:text-[#F5F6F5] transition-colors cursor-pointer"
+            className="w-8 h-8 hover:bg-white/[0.07] rounded-[8px] flex items-center justify-center text-[#727E84] hover:text-[#F4F6F7] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="rounded-[12px] overflow-hidden bg-[#181E21] aspect-square w-full">
+        <div className="rounded-[14px] overflow-hidden bg-[#181E21] ring-1 ring-white/[0.12] shadow-[0_14px_34px_rgba(0,0,0,0.45)] aspect-square w-full shrink-0">
           <CoverArt
             src={currentTrack.coverUrl}
             fallbackSrc={currentTrack.fallbackCoverUrl}
@@ -104,10 +109,12 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <h3 className="font-semibold text-lg text-[#F5F6F5] truncate">{currentTrack.title}</h3>
-            <p className="text-[13px] text-[#A5ADB0] truncate">{currentTrack.artist}</p>
+            <h3 className="font-display font-bold text-[19px] tracking-[-0.015em] text-[#F4F6F7] truncate">
+              {currentTrack.title}
+            </h3>
+            <p className="text-[13px] text-[#98A4AA] truncate">{currentTrack.artist}</p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {onDownloadTrack && (
@@ -123,14 +130,14 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
                 disabled={typeof downloadProgress === 'number'}
                 title={isDownloaded ? 'Downloaded offline — Open Downloads' : 'Download for offline'}
                 aria-label={isDownloaded ? 'Downloaded offline' : 'Download for offline'}
-                className="p-2 text-[#A5ADB0] hover:text-[#48D990] cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#98A4AA] hover:text-[#48D990] hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
               >
                 {typeof downloadProgress === 'number' ? (
-                  <Loader2 className="w-4.5 h-4.5 animate-spin text-[#48D990]" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[#48D990]" />
                 ) : isDownloaded ? (
-                  <CheckCircle2 className="w-5 h-5 text-[#48D990]" />
+                  <CheckCircle2 className="w-4.5 h-4.5 text-[#48D990]" />
                 ) : (
-                  <Download className="w-4.5 h-4.5" />
+                  <Download className="w-4 h-4" />
                 )}
               </button>
             )}
@@ -138,10 +145,10 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
               type="button"
               onClick={onToggleLike}
               aria-label={isLiked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-              className="p-2 text-[#A5ADB0] hover:text-[#F5F6F5] cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#98A4AA] hover:text-[#F4F6F7] hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
             >
               <Heart
-                className={`w-5 h-5 ${
+                className={`w-4.5 h-4.5 ${
                   isLiked ? 'text-[#48D990] fill-[#48D990]' : ''
                 }`}
               />
@@ -150,36 +157,36 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
         </div>
 
         {/* Artist Info Card */}
-        <div className="bg-[#181E21] border border-white/[0.06] rounded-[12px] overflow-hidden">
-          <div className="h-40 relative">
+        <div className="studio-card rounded-[14px] overflow-hidden shrink-0">
+          <div className="h-36 relative">
             <CoverArt
               src={artistAvatar}
               fallbackSrc={artistFallbackAvatar}
               alt={artistName}
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#181E21] via-transparent to-black/30" />
-            <span className="absolute top-3 left-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#F5F6F5]">
+            <div className="absolute inset-0 bg-gradient-to-t from-[#12181C] via-[#12181C]/25 to-black/35" />
+            <span className="absolute top-3 left-3 text-[10.5px] font-semibold uppercase tracking-[0.11em] text-[#F4F6F7]/90">
               About the artist
             </span>
           </div>
 
-          <div className="p-3.5 space-y-2">
-            <h4 className="font-semibold text-sm text-[#F5F6F5]">{artistName}</h4>
-            <p className="text-xs text-[#A5ADB0]">{artistListeners}</p>
-            <p className="text-xs text-[#747F83] line-clamp-3 leading-relaxed">{artistBio}</p>
+          <div className="p-3.5 space-y-1.5">
+            <h4 className="font-semibold text-sm text-[#F4F6F7]">{artistName}</h4>
+            <p className="text-xs text-[#98A4AA]">{artistListeners}</p>
+            <p className="text-xs text-[#727E84] line-clamp-3 leading-relaxed">{artistBio}</p>
           </div>
         </div>
 
         {/* Next In Queue */}
         {queueTrack && (
-          <div className="bg-[#181E21] border border-white/[0.06] p-3 rounded-[12px] space-y-2">
-            <div className="flex items-center justify-between text-xs font-semibold text-[#A5ADB0]">
-              <span>Next in queue</span>
+          <div className="studio-card p-3 rounded-[14px] space-y-2 shrink-0">
+            <div className="flex items-center justify-between text-xs font-semibold text-[#98A4AA] px-1">
+              <span className="text-[11px] uppercase tracking-[0.09em]">Next in queue</span>
               <button
                 type="button"
                 onClick={() => (nextTrack ? onPlayNext() : onPlayTrack(queueTrack))}
-                className="text-[#48D990] hover:underline cursor-pointer"
+                className="text-[#48D990] hover:underline cursor-pointer font-medium"
               >
                 Play next
               </button>
@@ -187,9 +194,9 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
             <button
               type="button"
               onClick={() => (nextTrack ? onPlayNext() : onPlayTrack(queueTrack))}
-              className="w-full flex items-center gap-3 p-1.5 rounded-[8px] hover:bg-[#20272A] transition-colors cursor-pointer text-left group"
+              className="w-full flex items-center gap-3 p-1.5 rounded-[9px] hover:bg-white/[0.06] transition-colors cursor-pointer text-left group"
             >
-              <div className="relative w-10 h-10 shrink-0 rounded-[8px] overflow-hidden bg-[#20272A]">
+              <div className="relative w-10 h-10 shrink-0 rounded-[8px] overflow-hidden bg-[#181E21] ring-1 ring-white/10">
                 <CoverArt
                   src={queueTrack.coverUrl}
                   fallbackSrc={queueTrack.fallbackCoverUrl}
@@ -201,8 +208,8 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
                 </span>
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[13px] font-medium text-[#F5F6F5] truncate">{queueTrack.title}</p>
-                <p className="text-xs text-[#747F83] truncate">{queueTrack.artist}</p>
+                <p className="text-[13px] font-medium text-[#F4F6F7] truncate">{queueTrack.title}</p>
+                <p className="text-xs text-[#727E84] truncate">{queueTrack.artist}</p>
               </div>
             </button>
           </div>
@@ -212,23 +219,23 @@ export const NowPlayingDrawer: React.FC<NowPlayingDrawerProps> = ({
         <button
           type="button"
           onClick={onOpenLyrics}
-          className="text-left bg-[#181E21] hover:bg-[#20272A] border border-white/[0.06] p-3.5 rounded-[12px] cursor-pointer transition-colors"
+          className="text-left studio-card p-3.5 rounded-[14px] cursor-pointer transition-colors shrink-0"
         >
-          <div className="flex items-center justify-between text-xs font-semibold text-[#F5F6F5] mb-1.5">
-            <span>Lyrics</span>
-            <span className="text-[#48D990]">Show full</span>
+          <div className="flex items-center justify-between text-xs font-semibold text-[#F4F6F7] mb-1.5">
+            <span className="text-[11px] uppercase tracking-[0.09em] text-[#98A4AA]">Lyrics</span>
+            <span className="text-[#48D990] font-medium">Open full</span>
           </div>
           {currentTrack.lyrics && currentTrack.lyrics.length > 0 ? (
             <>
-              <p className="text-sm font-semibold text-[#F5F6F5] leading-snug">
+              <p className="text-sm font-semibold text-[#F4F6F7] leading-snug">
                 "{currentTrack.lyrics[0]}"
               </p>
               {currentTrack.lyrics[1] && (
-                <p className="text-xs text-[#A5ADB0] mt-1">{currentTrack.lyrics[1]}</p>
+                <p className="text-xs text-[#98A4AA] mt-1">{currentTrack.lyrics[1]}</p>
               )}
             </>
           ) : (
-            <p className="text-xs text-[#A5ADB0]">Open synced lyrics view</p>
+            <p className="text-xs text-[#98A4AA]">Open synced lyrics view</p>
           )}
         </button>
       </aside>

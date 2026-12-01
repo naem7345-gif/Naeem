@@ -99,6 +99,7 @@ class AudioEnhancer {
   private spatialDelay: DelayNode | null = null;
   private spatialGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private presetId: SoundPresetId = 'studio';
 
   private ensureGraph(): AudioContext | null {
@@ -140,6 +141,12 @@ class AudioEnhancer {
       const masterGain = ctx.createGain();
       masterGain.gain.setValueAtTime(1.06, ctx.currentTime);
 
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.78;
+      analyser.minDecibels = -86;
+      analyser.maxDecibels = -16;
+
       lowFilter.connect(midFilter);
       midFilter.connect(highFilter);
       highFilter.connect(compressor);
@@ -153,6 +160,7 @@ class AudioEnhancer {
       spatialGain.connect(masterGain);
 
       masterGain.connect(ctx.destination);
+      masterGain.connect(analyser);
 
       this.lowFilter = lowFilter;
       this.midFilter = midFilter;
@@ -162,6 +170,7 @@ class AudioEnhancer {
       this.spatialDelay = spatialDelay;
       this.spatialGain = spatialGain;
       this.masterGain = masterGain;
+      this.analyser = analyser;
 
       this.applyPresetToNodes(this.presetId);
     }
@@ -202,6 +211,18 @@ class AudioEnhancer {
 
   public getPreset(): SoundPresetId {
     return this.presetId;
+  }
+
+  public getFrequencyBinCount(): number {
+    return this.analyser ? this.analyser.frequencyBinCount : 128;
+  }
+
+  public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (!this.analyser || !this.ctx || this.ctx.state !== 'running') {
+      return false;
+    }
+    this.analyser.getByteFrequencyData(target);
+    return true;
   }
 
   private applyPresetToNodes(presetId: SoundPresetId) {

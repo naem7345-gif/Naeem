@@ -5,6 +5,7 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private filter: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private isPlaying: boolean = false;
@@ -30,9 +31,16 @@ class SoundEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.volume, this.ctx.currentTime);
 
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.78;
+      this.analyser.minDecibels = -86;
+      this.analyser.maxDecibels = -16;
+
       this.filter.connect(this.compressor);
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
+      this.masterGain.connect(this.analyser);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
@@ -136,6 +144,14 @@ class SoundEngine {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (!this.analyser || !this.ctx || this.ctx.state !== 'running' || !this.isPlaying) {
+      return false;
+    }
+    this.analyser.getByteFrequencyData(target);
+    return true;
   }
 }
 

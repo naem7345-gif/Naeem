@@ -25,8 +25,8 @@ export const STREAM_PREFETCH_DEFAULTS: StreamPrefetchConfig = {
   lowBufferThresholdSec: 5,
   stallWindowMs: 20_000,
   stallCountThreshold: 2,
-  prolongedStallMs: 1_500,
-  slowStartupMs: 2_200,
+  prolongedStallMs: 1_200,
+  slowStartupMs: 1_400,
   minRemainingSec: 6,
   prefetchRangeBytes: 262_143,
 };

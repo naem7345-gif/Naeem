@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { DownloadedTrackEntry, Track, ViewState } from '../types/spotify';
 import { CoverArt } from './CoverArt';
+import { EqualizerBars } from './EqualizerBars';
 import { PWAInstallButton } from './PWAInstallButton';
 import { formatTime } from '../utils/audioUtils';
 import { buildDownloadSummary, formatStorageBytes } from '../utils/offlineHelpers';
@@ -117,7 +118,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
       }}
       onDragLeave={() => setIsDraggingOver(false)}
       onDrop={handleDrop}
-      className="flex-1 overflow-y-auto overflow-x-hidden bg-[#0D1113] no-scrollbar relative"
+      className="flex-1 overflow-y-auto overflow-x-hidden bg-transparent no-scrollbar relative"
     >
       <input
         ref={fileInputRef}
@@ -133,57 +134,67 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
       />
 
       {isDraggingOver && (
-        <div className="fixed inset-0 z-50 bg-[#0D1113]/85 border-2 border-dashed border-[#48D990] flex flex-col items-center justify-center p-6 pointer-events-none">
+        <div className="fixed inset-0 z-50 bg-[#090C0E]/88 backdrop-blur-md border-2 border-dashed border-[#48D990] flex flex-col items-center justify-center p-6 pointer-events-none">
           <FolderPlus className="w-12 h-12 text-[#48D990] mb-3" />
-          <p className="text-lg font-bold text-[#F5F6F5]">Drop audio files to save offline</p>
-          <p className="text-xs text-[#A5ADB0] mt-1">MP3, M4A, WAV, OGG, FLAC &amp; AAC supported</p>
+          <p className="font-display text-lg font-bold text-[#F4F6F7]">Drop audio files to save offline</p>
+          <p className="text-xs text-[#98A4AA] mt-1">MP3, M4A, WAV, OGG, FLAC &amp; AAC supported</p>
         </div>
       )}
 
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-6 space-y-6">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-5 sm:py-6 space-y-6">
         {/* Offline Studio Header Hero */}
-        <div className="rounded-[18px] bg-[#141A1D] border border-white/[0.08] p-5 sm:p-7 flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-6">
-          <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-[14px] bg-gradient-to-br from-[#1C332B] via-[#172623] to-[#12181B] border border-[#48D990]/25 flex items-center justify-center shadow-xl shrink-0">
+        <div className="relative rounded-[20px] overflow-hidden bg-[#10161A] border border-white/[0.09] p-5 sm:p-7 flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-6 shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 12% 35%, rgba(72,217,144,0.14) 0%, transparent 55%), linear-gradient(120deg, rgba(16,25,24,0.95) 0%, rgba(12,17,20,0.98) 100%)',
+            }}
+          />
+
+          <div className="relative z-10 w-32 h-32 sm:w-40 sm:h-40 rounded-[14px] bg-gradient-to-br from-[#214237] via-[#172B27] to-[#11181C] ring-1 ring-[#48D990]/25 flex items-center justify-center shadow-[0_18px_40px_rgba(0,0,0,0.5)] shrink-0">
             <HardDriveDownload className="w-14 h-14 text-[#48D990]" />
           </div>
 
-          <div className="flex-1 min-w-0">
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#48D990]">
+          <div className="relative z-10 flex-1 min-w-0">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 mb-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.13em] text-[#48D990]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Offline Player</span>
               </span>
               {isOfflineMode && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-[11px] font-semibold text-amber-300">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-amber-300">
+                  <span className="text-white/25" aria-hidden="true">·</span>
                   <WifiOff className="w-3 h-3" />
                   <span>{!isOnline ? 'No Internet · Offline Active' : 'Offline Mode Active'}</span>
                 </span>
               )}
             </div>
 
-            <h1 className="text-3xl sm:text-4xl lg:text-[40px] font-bold tracking-tight text-[#F5F6F5] leading-tight">
+            <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-[-0.025em] text-[#F4F6F7] leading-tight">
               Offline Music Studio
             </h1>
 
-            <p className="text-sm text-[#A5ADB0] mt-1.5 max-w-2xl">
+            <p className="text-sm text-[#98A4AA] mt-1.5 max-w-2xl">
               Play downloaded tracks or import local MP3, WAV &amp; M4A files directly from your device — works completely without internet.
             </p>
 
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-[#A5ADB0] mt-3 font-medium">
-              <span className="text-[#F5F6F5] font-semibold">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-[#98A4AA] mt-3 font-mono-tabular">
+              <span className="text-[#F4F6F7] font-semibold">
                 {summary.count} {summary.count === 1 ? 'track' : 'tracks'}
               </span>
-              <span className="text-[#747F83]">•</span>
+              <span className="text-white/25">·</span>
               <span>{summary.formattedSize} stored locally</span>
               {localCount > 0 && (
                 <>
-                  <span className="text-[#747F83]">•</span>
+                  <span className="text-white/25">·</span>
                   <span>{localCount} imported</span>
                 </>
               )}
               {summary.totalDurationSec > 0 && (
                 <>
-                  <span className="text-[#747F83]">•</span>
+                  <span className="text-white/25">·</span>
                   <span>{Math.max(1, Math.round(summary.totalDurationSec / 60))} min</span>
                 </>
               )}
@@ -194,7 +205,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isImportingLocal}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#48D990] hover:bg-[#65E4A4] disabled:opacity-60 text-[#0D1113] font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-[#48D990] hover:bg-[#65E4A4] disabled:opacity-60 text-[#090C0E] font-semibold text-xs sm:text-sm shadow-[0_6px_22px_rgba(72,217,144,0.25)] transition-colors cursor-pointer"
               >
                 <FolderPlus className="w-4 h-4" />
                 <span>{isImportingLocal ? 'Importing...' : 'Import Local Audio'}</span>
@@ -204,10 +215,10 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 <button
                   type="button"
                   onClick={onToggleOfflineMode}
-                  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-4 h-10 rounded-full border text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                     isOfflineMode
-                      ? 'bg-[#20272A] border-[#48D990]/40 text-[#48D990] hover:bg-[#273135]'
-                      : 'bg-[#181E21] border-white/[0.1] text-[#F5F6F5] hover:bg-[#20272A]'
+                      ? 'bg-[#48D990]/14 border-[#48D990]/40 text-[#48D990] hover:bg-[#48D990]/22'
+                      : 'bg-white/[0.06] border-white/[0.12] text-[#F4F6F7] hover:bg-white/[0.11]'
                   }`}
                 >
                   {isOfflineMode ? (
@@ -217,7 +228,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                     </>
                   ) : (
                     <>
-                      <WifiOff className="w-4 h-4 text-[#A5ADB0]" />
+                      <WifiOff className="w-4 h-4 text-[#98A4AA]" />
                       <span>Run Offline Mode</span>
                     </>
                   )}
@@ -230,7 +241,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
         </div>
 
         {importFeedback && (
-          <div className="rounded-[12px] bg-[#48D990]/10 border border-[#48D990]/30 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-[#F5F6F5]">
+          <div className="rounded-[12px] bg-[#48D990]/10 border border-[#48D990]/30 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-[#F4F6F7]">
             <span className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#48D990] shrink-0" />
               <span>{importFeedback}</span>
@@ -239,14 +250,14 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               type="button"
               onClick={() => setImportFeedback(null)}
               aria-label="Dismiss notification"
-              className="text-[#A5ADB0] hover:text-[#F5F6F5] cursor-pointer"
+              className="text-[#98A4AA] hover:text-[#F4F6F7] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Controls Bar: Play / Shuffle / Filter Tabs / Search / Clear */}
+        {/* Controls Bar */}
         {entries.length > 0 && (
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -263,7 +274,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                       onPlayAll(targetTracks);
                     }
                   }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#0D1113] font-semibold text-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#090C0E] font-semibold text-sm transition-colors cursor-pointer"
                 >
                   {isPlayingDownloads ? (
                     <>
@@ -283,7 +294,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                   onClick={() =>
                     onShufflePlay(visibleTracks.length > 0 ? visibleTracks : allOfflineTracks)
                   }
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#181E21] hover:bg-[#20272A] border border-white/[0.08] text-[#F5F6F5] font-semibold text-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-[#F4F6F7] font-medium text-sm transition-colors cursor-pointer"
                 >
                   <Shuffle className="w-4 h-4 text-[#48D990]" />
                   <span>Shuffle</span>
@@ -293,7 +304,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
               <button
                 type="button"
                 onClick={onClearAll}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#181E21] hover:bg-[#20272A] border border-white/[0.08] text-xs font-medium text-[#A5ADB0] hover:text-red-300 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-[10px] bg-white/[0.04] hover:bg-red-500/12 border border-white/[0.08] text-xs font-medium text-[#98A4AA] hover:text-red-300 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear all</span>
@@ -301,7 +312,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center p-1 rounded-[12px] bg-[#12181C]/90 border border-white/[0.07] self-start overflow-x-auto max-w-full no-scrollbar">
                 {(
                   [
                     { id: 'all', label: `All (${entries.length})` },
@@ -313,10 +324,10 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setFilterTab(tab.id)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       filterTab === tab.id
-                        ? 'bg-[#F5F6F5] text-[#0D1113] border-[#F5F6F5] font-semibold'
-                        : 'bg-[#181E21] border-white/[0.08] text-[#A5ADB0] hover:text-[#F5F6F5] hover:bg-[#20272A]'
+                        ? 'bg-[#F4F6F7] text-[#090C0E] font-semibold'
+                        : 'text-[#8E9BA1] hover:text-[#F4F6F7]'
                     }`}
                   >
                     {tab.label}
@@ -324,22 +335,22 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 ))}
               </div>
 
-              <div className="w-full sm:w-72 flex items-center gap-2 h-9 px-3 rounded-full bg-[#151B1E] border border-white/[0.08] focus-within:border-[#48D990]/50">
-                <Search className="w-3.5 h-3.5 text-[#747F83] shrink-0" />
+              <div className="w-full sm:w-72 flex items-center gap-2 h-9 px-3 rounded-full bg-white/[0.045] border border-white/[0.08] focus-within:border-[#48D990]/50">
+                <Search className="w-3.5 h-3.5 text-[#727E84] shrink-0" />
                 <input
                   type="text"
                   value={localQuery}
                   onChange={(e) => setLocalQuery(e.target.value)}
                   placeholder="Filter offline songs..."
                   aria-label="Filter offline songs"
-                  className="bg-transparent border-none outline-none w-full text-xs text-[#F5F6F5] placeholder-[#747F83]"
+                  className="bg-transparent border-none outline-none w-full text-xs text-[#F4F6F7] placeholder-[#727E84]"
                 />
                 {localQuery && (
                   <button
                     type="button"
                     onClick={() => setLocalQuery('')}
                     aria-label="Clear filter"
-                    className="text-[#747F83] hover:text-[#F5F6F5] cursor-pointer"
+                    className="text-[#727E84] hover:text-[#F4F6F7] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -351,24 +362,26 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
 
         {/* Track List or Empty State */}
         {isLoading ? (
-          <div className="rounded-[14px] bg-[#181E21] border border-white/[0.06] p-8 text-center text-sm text-[#A5ADB0]">
+          <div className="rounded-[16px] bg-[#11171B] border border-white/[0.06] p-8 text-center text-sm text-[#98A4AA]">
             Loading offline library...
           </div>
         ) : entries.length === 0 ? (
-          <div className="rounded-[16px] bg-[#181E21] border border-dashed border-white/[0.12] px-6 py-14 flex flex-col items-center justify-center text-center">
-            <div className="w-14 h-14 rounded-2xl bg-[#20272A] border border-white/[0.08] flex items-center justify-center mb-4">
+          <div className="rounded-[18px] bg-[#11171B]/90 border border-dashed border-white/[0.12] px-6 py-14 flex flex-col items-center justify-center text-center">
+            <div className="w-14 h-14 rounded-2xl bg-[#182226] border border-white/[0.08] flex items-center justify-center mb-4">
               <Music className="w-6 h-6 text-[#48D990]" />
             </div>
-            <h2 className="text-lg font-semibold text-[#F5F6F5]">Your Offline Player is ready</h2>
-            <p className="text-sm text-[#A5ADB0] max-w-md mt-1.5 leading-relaxed">
+            <h2 className="font-display text-xl font-semibold text-[#F4F6F7]">
+              Your Offline Player is ready
+            </h2>
+            <p className="text-sm text-[#98A4AA] max-w-md mt-1.5 leading-relaxed">
               Import MP3, M4A, or WAV songs from your device — or tap{' '}
-              <span className="text-[#F5F6F5] font-medium">Download</span> on any track to keep it playable offline.
+              <span className="text-[#F4F6F7] font-medium">Download</span> on any track to keep it playable offline.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#0D1113] font-semibold text-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#090C0E] font-semibold text-sm transition-colors cursor-pointer"
               >
                 <FolderPlus className="w-4 h-4" />
                 <span>Import Local Audio</span>
@@ -377,7 +390,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewState({ type: 'home', filterTab: 'all' })}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#20272A] hover:bg-[#283135] border border-white/[0.08] text-[#F5F6F5] font-semibold text-sm transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-[#F4F6F7] font-medium text-sm transition-colors cursor-pointer"
                 >
                   <Compass className="w-4 h-4 text-[#48D990]" />
                   <span>Explore Music</span>
@@ -386,19 +399,19 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
             </div>
           </div>
         ) : filteredEntries.length === 0 ? (
-          <div className="rounded-[14px] bg-[#181E21] border border-white/[0.06] p-8 text-center space-y-2">
-            <p className="text-sm font-semibold text-[#F5F6F5]">No matching offline tracks</p>
-            <p className="text-xs text-[#747F83]">
+          <div className="rounded-[16px] bg-[#11171B] border border-white/[0.06] p-8 text-center space-y-2">
+            <p className="text-sm font-semibold text-[#F4F6F7]">No matching offline tracks</p>
+            <p className="text-xs text-[#727E84]">
               Try clearing your filter or switching tabs.
             </p>
           </div>
         ) : (
-          <div className="rounded-[14px] bg-[#141A1D] border border-white/[0.06] overflow-hidden">
-            <div className="grid grid-cols-[36px_1fr_auto] md:grid-cols-[44px_1.6fr_1fr_150px_110px] items-center gap-3 px-4 py-2.5 border-b border-white/[0.06] text-[11px] font-semibold uppercase tracking-[0.06em] text-[#747F83]">
+          <div className="rounded-[16px] bg-[#11171B]/90 border border-white/[0.07] overflow-hidden">
+            <div className="grid grid-cols-[36px_1fr_auto] md:grid-cols-[44px_1.6fr_1fr_140px_118px] items-center gap-3 px-4 py-3 border-b border-white/[0.06] text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#727E84]">
               <span className="text-center">#</span>
               <span>Title</span>
               <span className="hidden md:block">Album / Source</span>
-              <span className="hidden md:block">Offline Storage</span>
+              <span className="hidden md:block">Local Storage</span>
               <span className="flex items-center justify-end pr-2">
                 <Clock3 className="w-3.5 h-3.5" />
               </span>
@@ -412,22 +425,27 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                 return (
                   <div
                     key={entry.id}
-                    className={`group grid grid-cols-[36px_1fr_auto] md:grid-cols-[44px_1.6fr_1fr_150px_110px] items-center gap-3 px-4 py-2.5 transition-colors ${
-                      isThisPlaying ? 'bg-[#1D272B]' : 'hover:bg-[#1B2226]'
+                    className={`group grid grid-cols-[36px_1fr_auto] md:grid-cols-[44px_1.6fr_1fr_140px_118px] items-center gap-3 px-4 py-2.5 transition-colors ${
+                      isThisPlaying ? 'bg-[#48D990]/[0.07]' : 'hover:bg-white/[0.045]'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => onPlayTrack(track, visibleTracks)}
                       aria-label={isThisPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
-                      className="w-8 h-8 mx-auto flex items-center justify-center rounded-full cursor-pointer text-xs font-medium text-[#A5ADB0] hover:text-[#F5F6F5]"
+                      className="w-8 h-8 mx-auto flex items-center justify-center rounded-full cursor-pointer text-xs font-mono-tabular text-[#8E9BA1] hover:text-[#F4F6F7]"
                     >
                       {isThisPlaying ? (
-                        <Pause className="w-4 h-4 text-[#48D990] fill-current stroke-none" />
+                        <>
+                          <span className="group-hover:hidden flex items-center justify-center">
+                            <EqualizerBars className="h-3" />
+                          </span>
+                          <Pause className="w-3.5 h-3.5 hidden group-hover:block text-[#48D990] fill-current stroke-none" />
+                        </>
                       ) : (
                         <>
-                          <span className="group-hover:hidden tabular-nums">{idx + 1}</span>
-                          <Play className="w-4 h-4 hidden group-hover:block text-[#48D990] fill-current stroke-none translate-x-[0.5px]" />
+                          <span className="group-hover:hidden">{idx + 1}</span>
+                          <Play className="w-3.5 h-3.5 hidden group-hover:block text-[#48D990] fill-current stroke-none translate-x-[0.5px]" />
                         </>
                       )}
                     </button>
@@ -437,7 +455,7 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                       onClick={() => onPlayTrack(track, visibleTracks)}
                       className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
                     >
-                      <div className="w-10 h-10 rounded-[8px] overflow-hidden bg-[#20272A] shrink-0">
+                      <div className="w-10 h-10 rounded-[8px] overflow-hidden bg-[#181E21] ring-1 ring-white/[0.09] shrink-0">
                         <CoverArt
                           src={track.coverUrl}
                           fallbackSrc={track.fallbackCoverUrl}
@@ -447,34 +465,32 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                       </div>
                       <div className="min-w-0">
                         <p
-                          className={`text-sm font-semibold truncate ${
-                            isThisPlaying ? 'text-[#48D990]' : 'text-[#F5F6F5]'
+                          className={`text-[13.5px] font-semibold truncate ${
+                            isThisPlaying ? 'text-[#48D990]' : 'text-[#F4F6F7]'
                           }`}
                         >
                           {track.title}
                         </p>
-                        <p className="text-xs text-[#A5ADB0] truncate">{track.artist}</p>
+                        <p className="text-xs text-[#8E9BA1] truncate">{track.artist}</p>
                       </div>
                     </button>
 
-                    <span className="hidden md:block text-xs text-[#747F83] truncate">
+                    <span className="hidden md:block text-xs text-[#7D8A90] truncate">
                       {isLocal ? 'Local File' : track.album}
                     </span>
 
-                    <div className="hidden md:flex items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#48D990]/10 border border-[#48D990]/25 text-[11px] font-medium text-[#48D990] tabular-nums">
-                        <CheckCircle2 className="w-3 h-3 shrink-0" />
-                        <span>{formatStorageBytes(entry.sizeBytes)}</span>
-                      </span>
+                    <div className="hidden md:flex items-center gap-1.5 text-xs font-mono-tabular text-[#8E9BA1]">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#48D990] shrink-0" />
+                      <span>{formatStorageBytes(entry.sizeBytes)}</span>
                     </div>
 
-                    <div className="flex items-center justify-end gap-1.5 shrink-0">
+                    <div className="flex items-center justify-end gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => onSaveFileToDevice(entry)}
                         title="Save audio file to device"
                         aria-label={`Save ${track.title} file to device`}
-                        className="w-8 h-8 rounded-full flex items-center justify-center text-[#A5ADB0] hover:text-[#48D990] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#8E9BA1] hover:text-[#48D990] hover:bg-white/[0.06] transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -484,12 +500,12 @@ export const DownloadsView: React.FC<DownloadsViewProps> = ({
                         onClick={() => onRemoveDownload(entry.id)}
                         title="Remove from offline library"
                         aria-label={`Remove ${track.title} from offline library`}
-                        className="w-8 h-8 rounded-full flex items-center justify-center text-[#A5ADB0] hover:text-red-400 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#8E9BA1] hover:text-red-400 hover:bg-white/[0.06] transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
 
-                      <span className="text-xs text-[#747F83] tabular-nums w-10 text-right">
+                      <span className="text-xs text-[#727E84] font-mono-tabular w-10 text-right">
                         {formatTime(track.duration)}
                       </span>
                     </div>

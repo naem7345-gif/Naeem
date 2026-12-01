@@ -1,4 +1,19 @@
 import { Track, Artist, Album, Playlist, LyricLine, PodcastCatalog } from '../types/spotify';
+import {
+  buildSearchWarmBatches,
+  shouldWarmAudioByteRange,
+  type SearchWarmBatchOptions,
+} from '../utils/searchWarmHelpers';
+import { buildWarmPrefetchUrl } from '../utils/streamTruncationHelpers';
+import {
+  type CachedStreamCandidateEntry,
+  canShortCircuitDirectStreamUrl,
+  computeClientCandidateCacheTtlMs,
+  hasFullLengthStreamCandidate,
+  isCachedCandidateEntryUsable,
+  isDeadLegacyStreamUrl,
+  orderAndFilterStreamCandidates,
+} from '../utils/streamCandidatePolicy';
 
 export const API_BASE_URL = 'https://headphonix2.vercel.app/api/v1';
 
@@ -201,6 +216,31 @@ export function normalizePlaylist(raw: any): Playlist {
   };
 }
 
+export interface SpotifyOembedMetadata {
+  title: string;
+  thumbnailUrl: string;
+  thumbnailWidth: number;
+  thumbnailHeight: number;
+  providerName: string;
+  canonicalUrl: string;
+  oembedApiUrl: string;
+  embedUrl: string;
+  type: 'track' | 'album' | 'playlist' | 'artist' | 'episode' | 'show';
+  id: string;
+}
+
+export interface SpotifyOembedResolution {
+  oembed: SpotifyOembedMetadata;
+  track?: Track | null;
+  album?: Album | null;
+  playlist?: Playlist | null;
+  artist?: Artist | null;
+  relatedTracks: Track[];
+  streamCandidates?: string[];
+  streamUrl?: string | null;
+  resolvedMs?: number;
+}
+
 export interface SearchResponse {
   tracks: Track[];
   artists: Artist[];
@@ -208,6 +248,7 @@ export interface SearchResponse {
   playlists: Playlist[];
   episodes?: Track[];
   shows?: Artist[];
+  oembed?: SpotifyOembedMetadata | null;
 }
 
 export interface HomeCatalog {
@@ -222,13 +263,14 @@ export const SPOTIFY_API_BASE = '/api/spotify';
 
 const searchCache = new Map<string, SearchResponse>();
 const searchInFlightMap = new Map<string, Promise<SearchResponse>>();
+const oembedResolutionCache = new Map<string, SpotifyOembedResolution>();
 const trackDetailCache = new Map<string, Track>();
 const relatedCache = new Map<string, Track[]>();
 const artistCache = new Map<string, Artist>();
 const albumCache = new Map<string, Album>();
 const playlistCache = new Map<string, Playlist>();
 const resolvedStreamCache = new Map<string, string>();
-const resolvedStreamCandidatesCache = new Map<string, string[]>();
+const resolvedStreamCandidatesCache = new Map<string, CachedStreamCandidateEntry>();
 const resolvedStreamFlight = new Map<string, Promise<string[]>>();
 const warmedTrackIds = new Set<string>();
 let homeCatalogCache: HomeCatalog | null = null;
@@ -264,49 +306,112 @@ function isEpisodeTrack(track: Pick<Track, 'quality' | 'streamUrl'>): boolean {
   );
 }
 
+export interface GetCachedStreamOptions {
+  expectedDurationSec?: number;
+  allowPreviewOnly?: boolean;
+}
+
+function setCachedStreamCandidates(
+  trackId: string,
+  rawUrls: ReadonlyArray<unknown>,
+  options?: { preserveFullLength?: boolean }
+): string[] {
+  const ordered = orderAndFilterStreamCandidates(rawUrls);
+  if (!trackId || ordered.length === 0) return [];
+
+  const hasFullLength = hasFullLengthStreamCandidate(ordered);
+  if (options?.preserveFullLength && !hasFullLength) {
+    const existing = resolvedStreamCandidatesCache.get(trackId);
+    if (existing && existing.hasFullLength && Date.now() < existing.expiresAt) {
+      return existing.urls;
+    }
+  }
+
+  const ttlMs = computeClientCandidateCacheTtlMs(ordered);
+  resolvedStreamCandidatesCache.set(trackId, {
+    urls: ordered,
+    expiresAt: Date.now() + ttlMs,
+    hasFullLength,
+  });
+  resolvedStreamCache.set(trackId, ordered[0]);
+  return ordered;
+}
+
 export function getCachedTrackStreamUrl(trackId: string): string | null {
-  return resolvedStreamCache.get(trackId) || null;
+  const list = getCachedTrackStreamCandidates(trackId);
+  return list[0] || null;
 }
 
-export function getCachedTrackStreamCandidates(trackId: string): string[] {
-  return resolvedStreamCandidatesCache.get(trackId) || [];
+export function getCachedTrackStreamCandidates(
+  trackId: string,
+  options?: GetCachedStreamOptions
+): string[] {
+  if (!trackId) return [];
+  const entry = resolvedStreamCandidatesCache.get(trackId);
+  if (!entry) return [];
+
+  const now = Date.now();
+  if (now >= entry.expiresAt) {
+    resolvedStreamCandidatesCache.delete(trackId);
+    resolvedStreamCache.delete(trackId);
+    return [];
+  }
+
+  const requireFullLength = options?.allowPreviewOnly === false;
+  if (!isCachedCandidateEntryUsable(entry, options?.expectedDurationSec, requireFullLength, now)) {
+    return [];
+  }
+  return entry.urls;
 }
 
-function isResolvedPlayableStreamUrl(u: unknown): u is string {
-  if (typeof u !== 'string') return false;
-  const trimmed = u.trim();
-  return (
-    /^https?:\/\//i.test(trimmed) ||
-    trimmed.startsWith('/api/spotify/stream/sc') ||
-    trimmed.startsWith('/api/spotify/stream/proxy')
-  );
+export function hasOnlyPreviewCachedCandidates(trackId: string): boolean {
+  if (!trackId) return false;
+  const entry = resolvedStreamCandidatesCache.get(trackId);
+  if (!entry || Date.now() >= entry.expiresAt) return false;
+  return entry.urls.length > 0 && !entry.hasFullLength;
+}
+
+export function invalidateCachedTrackStream(trackId: string): void {
+  if (!trackId) return;
+  resolvedStreamCache.delete(trackId);
+  resolvedStreamCandidatesCache.delete(trackId);
+  warmedTrackIds.delete(trackId);
 }
 
 export async function resolveTrackStreamCandidates(
   track: Pick<
     Track,
     'id' | 'title' | 'artist' | 'streamUrl' | 'fallbackStreamUrl' | 'quality' | 'duration'
-  >
+  >,
+  options?: { forceRefresh?: boolean }
 ): Promise<string[]> {
   if (!track?.id) return [];
-  const cachedList = resolvedStreamCandidatesCache.get(track.id);
-  if (cachedList && cachedList.length > 0) return cachedList;
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const existingBeforeRefresh = resolvedStreamCandidatesCache.get(track.id);
+  const upgradingPreviewCache = Boolean(
+    existingBeforeRefresh &&
+      Date.now() < existingBeforeRefresh.expiresAt &&
+      !existingBeforeRefresh.hasFullLength
+  );
 
-  if (
-    track.streamUrl &&
-    (/^https?:\/\//i.test(track.streamUrl) ||
-      track.streamUrl.startsWith('/api/spotify/stream/sc') ||
-      track.streamUrl.startsWith('/api/spotify/stream/proxy'))
-  ) {
-    const directList = Array.from(
-      new Set([track.streamUrl, track.fallbackStreamUrl].filter(isResolvedPlayableStreamUrl))
-    );
-    resolvedStreamCache.set(track.id, directList[0]);
-    resolvedStreamCandidatesCache.set(track.id, directList);
-    return directList;
+  if (forceRefresh) {
+    invalidateCachedTrackStream(track.id);
+  } else if (isCachedCandidateEntryUsable(existingBeforeRefresh, track.duration, true)) {
+    return existingBeforeRefresh!.urls;
   }
 
-  const inFlight = resolvedStreamFlight.get(track.id);
+  if (!forceRefresh && canShortCircuitDirectStreamUrl(track.streamUrl, track.duration)) {
+    const directList = setCachedStreamCandidates(track.id, [
+      track.streamUrl,
+      track.fallbackStreamUrl,
+    ]);
+    if (directList.length > 0) {
+      return directList;
+    }
+  }
+
+  const shouldBypassServerCache = forceRefresh || upgradingPreviewCache;
+  const inFlight = !shouldBypassServerCache ? resolvedStreamFlight.get(track.id) : undefined;
   if (inFlight) return inFlight;
 
   const qs = new URLSearchParams({
@@ -320,8 +425,15 @@ export async function resolveTrackStreamCandidates(
   if (isEpisodeTrack(track)) {
     qs.set('type', 'episode');
   }
-  if (track.fallbackStreamUrl && /^https?:\/\//i.test(track.fallbackStreamUrl)) {
+  if (
+    track.fallbackStreamUrl &&
+    /^https?:\/\//i.test(track.fallbackStreamUrl) &&
+    !isDeadLegacyStreamUrl(track.fallbackStreamUrl)
+  ) {
     qs.set('preview', track.fallbackStreamUrl);
+  }
+  if (shouldBypassServerCache) {
+    qs.set('nocache', '1');
   }
 
   const promise = (async (): Promise<string[]> => {
@@ -339,30 +451,26 @@ export async function resolveTrackStreamCandidates(
           ...(Array.isArray(json?.candidates) ? json.candidates : []),
           track.fallbackStreamUrl,
         ];
-        const unique = Array.from(new Set(rawList.filter(isResolvedPlayableStreamUrl)));
-        if (unique.length > 0) {
-          resolvedStreamCache.set(track.id, unique[0]);
-          resolvedStreamCandidatesCache.set(track.id, unique);
-          return unique;
+        const ordered = setCachedStreamCandidates(track.id, rawList, {
+          preserveFullLength: !forceRefresh,
+        });
+        if (ordered.length > 0) {
+          return ordered;
         }
       }
     } catch {
-      // fall through
+      // fall through without poisoning cache with a transient preview fallback
     }
-    if (track.fallbackStreamUrl && /^https?:\/\//i.test(track.fallbackStreamUrl)) {
-      const fb = [track.fallbackStreamUrl];
-      resolvedStreamCache.set(track.id, fb[0]);
-      resolvedStreamCandidatesCache.set(track.id, fb);
-      return fb;
-    }
-    return [];
+    return orderAndFilterStreamCandidates([track.fallbackStreamUrl]);
   })();
 
   resolvedStreamFlight.set(track.id, promise);
   try {
     return await promise;
   } finally {
-    resolvedStreamFlight.delete(track.id);
+    if (resolvedStreamFlight.get(track.id) === promise) {
+      resolvedStreamFlight.delete(track.id);
+    }
   }
 }
 
@@ -376,30 +484,175 @@ export async function resolveTrackStreamUrl(
   return candidates[0] || null;
 }
 
-export function warmTrackStreams(tracks: Track[]): void {
-  const toWarm = tracks
-    .filter((t) => t?.id && !warmedTrackIds.has(t.id) && !resolvedStreamCache.has(t.id))
-    .slice(0, 6);
-  if (toWarm.length === 0) return;
+const warmedByteRangeUrls = new Set<string>();
+let intentPreloadAudio: HTMLAudioElement | null = null;
+let intentPreloadTimer: number | null = null;
+let intentPreloadUrl: string | null = null;
 
-  for (const t of toWarm) {
-    warmedTrackIds.add(t.id);
+export function clearIntentAudioPreload(): void {
+  if (intentPreloadTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(intentPreloadTimer);
+    intentPreloadTimer = null;
+  }
+  if (intentPreloadAudio) {
+    intentPreloadAudio.pause();
+    intentPreloadAudio.removeAttribute('src');
+    intentPreloadAudio.load();
+    intentPreloadUrl = null;
+  }
+}
+
+function executeIntentAudioWarm(url: string): void {
+  if (!url || intentPreloadUrl === url) return;
+  if (shouldWarmAudioByteRange(url)) {
+    if (!warmedByteRangeUrls.has(url)) {
+      warmedByteRangeUrls.add(url);
+      const warmTarget = buildWarmPrefetchUrl(url);
+      void fetch(warmTarget.url, {
+        cache: 'no-store',
+        ...(warmTarget.useRangeHeader ? { headers: { Range: 'bytes=0-65535' } } : {}),
+      }).catch(() => {
+        warmedByteRangeUrls.delete(url);
+      });
+    }
+    return;
   }
 
-  void fetch(`${SPOTIFY_API_BASE}/stream/warm`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      tracks: toWarm.map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.artist,
-        duration: t.duration,
-        fallbackStreamUrl: t.fallbackStreamUrl,
-        type: isEpisodeTrack(t) ? 'episode' : 'track',
-      })),
-    }),
-  }).catch(() => {});
+  if (!intentPreloadAudio) {
+    intentPreloadAudio = new Audio();
+    intentPreloadAudio.muted = true;
+    intentPreloadAudio.preload = 'auto';
+    intentPreloadAudio.crossOrigin = 'anonymous';
+  }
+  intentPreloadUrl = url;
+  intentPreloadAudio.src = url;
+  intentPreloadAudio.load();
+}
+
+function scheduleIntentAudioWarm(url: string, immediate = false): void {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+  if (!url || intentPreloadUrl === url) return;
+
+  if (intentPreloadTimer !== null) {
+    window.clearTimeout(intentPreloadTimer);
+    intentPreloadTimer = null;
+  }
+
+  if (immediate) {
+    executeIntentAudioWarm(url);
+    return;
+  }
+
+  intentPreloadTimer = window.setTimeout(() => {
+    intentPreloadTimer = null;
+    executeIntentAudioWarm(url);
+  }, 25);
+}
+
+function hydrateResolvedCandidates(
+  trackId: string,
+  candidates: unknown,
+  fallbackStreamUrl?: string
+): void {
+  if (!trackId || !Array.isArray(candidates)) return;
+  setCachedStreamCandidates(trackId, [...candidates, fallbackStreamUrl], {
+    preserveFullLength: true,
+  });
+}
+
+export function warmTrackStreams(
+  tracks: Track[],
+  options: SearchWarmBatchOptions = {}
+): void {
+  const now = Date.now();
+  const skipIds = new Set<string>(warmedTrackIds);
+  for (const [id, entry] of resolvedStreamCandidatesCache.entries()) {
+    if (isCachedCandidateEntryUsable(entry, undefined, true, now)) {
+      skipIds.add(id);
+    }
+  }
+  const batches = buildSearchWarmBatches(tracks, skipIds, {
+    maxTotal: options.maxTotal ?? 20,
+    batchSize: options.batchSize ?? 6,
+  });
+  if (batches.length === 0) return;
+
+  for (const batch of batches) {
+    for (const t of batch) {
+      warmedTrackIds.add(t.id);
+    }
+  }
+
+  void (async () => {
+    for (const batch of batches) {
+      try {
+        const res = await fetch(`${SPOTIFY_API_BASE}/stream/warm`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            tracks: batch.map((t) => ({
+              id: t.id,
+              title: t.title,
+              artist: t.artist,
+              duration: t.duration,
+              fallbackStreamUrl: t.fallbackStreamUrl,
+              type: isEpisodeTrack(t) ? 'episode' : 'track',
+            })),
+          }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { streams?: Record<string, string[]> };
+          const streamMap = json?.streams;
+          if (streamMap && typeof streamMap === 'object') {
+            for (const t of batch) {
+              const resolved = streamMap[t.id];
+              if (Array.isArray(resolved) && resolved.length > 0) {
+                hydrateResolvedCandidates(t.id, resolved, t.fallbackStreamUrl);
+              } else if (!getCachedTrackStreamCandidates(t.id, { expectedDurationSec: t.duration, allowPreviewOnly: false }).length) {
+                warmedTrackIds.delete(t.id);
+              }
+            }
+          }
+        } else {
+          for (const t of batch) {
+            if (!getCachedTrackStreamCandidates(t.id, { expectedDurationSec: t.duration, allowPreviewOnly: false }).length) {
+              warmedTrackIds.delete(t.id);
+            }
+          }
+        }
+      } catch {
+        for (const t of batch) {
+          if (!getCachedTrackStreamCandidates(t.id, { expectedDurationSec: t.duration, allowPreviewOnly: false }).length) {
+            warmedTrackIds.delete(t.id);
+          }
+        }
+      }
+    }
+  })();
+}
+
+export function prefetchTrackOnIntent(
+  track: Pick<
+    Track,
+    'id' | 'title' | 'artist' | 'streamUrl' | 'fallbackStreamUrl' | 'quality' | 'duration'
+  >,
+  immediate = false
+): void {
+  if (!track?.id) return;
+  const cached = getCachedTrackStreamCandidates(track.id, {
+    expectedDurationSec: track.duration,
+    allowPreviewOnly: false,
+  });
+  if (cached.length > 0) {
+    scheduleIntentAudioWarm(cached[0], immediate);
+    return;
+  }
+
+  void resolveTrackStreamCandidates(track).then((candidates) => {
+    if (candidates.length > 0) {
+      scheduleIntentAudioWarm(candidates[0], immediate);
+    }
+  });
 }
 
 export async function searchMusic(
@@ -433,6 +686,7 @@ export async function searchMusic(
       playlists: dedupeById(Array.isArray(json?.playlists) ? json.playlists : []),
       episodes: dedupeById(Array.isArray(json?.episodes) ? json.episodes : []),
       shows: dedupeById(Array.isArray(json?.shows) ? json.shows : []),
+      oembed: json?.oembed || null,
     };
 
     searchCache.set(cacheKey, result);
@@ -451,6 +705,106 @@ export async function searchMusic(
   }
 }
 
+export async function resolveSpotifyOembedUrl(
+  rawUrl: string,
+  signal?: AbortSignal
+): Promise<SpotifyOembedResolution | null> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  const cacheKey = trimmed.toLowerCase();
+  const cached = oembedResolutionCache.get(cacheKey);
+  if (cached) {
+    if (cached.track && cached.streamCandidates?.length) {
+      hydrateResolvedCandidates(cached.track.id, cached.streamCandidates, cached.track.fallbackStreamUrl);
+    }
+    return cached;
+  }
+
+  const json = await fetchJson<Partial<SpotifyOembedResolution> & { candidates?: string[] }>(
+    `${SPOTIFY_API_BASE}/oembed?url=${encodeURIComponent(trimmed)}`,
+    signal,
+    0
+  );
+  if (!json?.oembed) return null;
+
+  const streamCandidates = Array.isArray(json.streamCandidates)
+    ? json.streamCandidates
+    : Array.isArray(json.candidates)
+      ? json.candidates
+      : [];
+
+  const resolved: SpotifyOembedResolution = {
+    oembed: json.oembed,
+    track: json.track || null,
+    album: json.album || null,
+    playlist: json.playlist || null,
+    artist: json.artist || null,
+    relatedTracks: dedupeById(Array.isArray(json.relatedTracks) ? json.relatedTracks : []),
+    streamCandidates,
+    streamUrl: streamCandidates[0] || json.streamUrl || null,
+  };
+
+  if (resolved.track && streamCandidates.length > 0) {
+    hydrateResolvedCandidates(resolved.track.id, streamCandidates, resolved.track.fallbackStreamUrl);
+  }
+
+  oembedResolutionCache.set(cacheKey, resolved);
+  return resolved;
+}
+
+export async function resolveSpotifyFastPlay(
+  urlOrId: string,
+  signal?: AbortSignal
+): Promise<SpotifyOembedResolution | null> {
+  const trimmed = urlOrId.trim();
+  if (!trimmed) return null;
+
+  const cacheKey = trimmed.toLowerCase();
+  const cached = oembedResolutionCache.get(cacheKey);
+  if (cached && (!cached.track || (cached.streamCandidates && cached.streamCandidates.length > 0))) {
+    if (cached.track && cached.streamCandidates?.length) {
+      hydrateResolvedCandidates(cached.track.id, cached.streamCandidates, cached.track.fallbackStreamUrl);
+    }
+    return cached;
+  }
+
+  const json = await fetchJson<Partial<SpotifyOembedResolution> & { candidates?: string[] }>(
+    `${SPOTIFY_API_BASE}/play?url=${encodeURIComponent(trimmed)}`,
+    signal,
+    0
+  );
+  if (!json?.oembed) return null;
+
+  const streamCandidates = Array.isArray(json.streamCandidates)
+    ? json.streamCandidates
+    : Array.isArray(json.candidates)
+      ? json.candidates
+      : [];
+
+  const resolved: SpotifyOembedResolution = {
+    oembed: json.oembed,
+    track: json.track || null,
+    album: json.album || null,
+    playlist: json.playlist || null,
+    artist: json.artist || null,
+    relatedTracks: dedupeById(Array.isArray(json.relatedTracks) ? json.relatedTracks : []),
+    streamCandidates,
+    streamUrl: streamCandidates[0] || json.streamUrl || null,
+    resolvedMs: typeof json.resolvedMs === 'number' ? json.resolvedMs : undefined,
+  };
+
+  if (resolved.track && streamCandidates.length > 0) {
+    hydrateResolvedCandidates(resolved.track.id, streamCandidates, resolved.track.fallbackStreamUrl);
+  }
+
+  oembedResolutionCache.set(cacheKey, resolved);
+  if (resolved.oembed.canonicalUrl) {
+    oembedResolutionCache.set(resolved.oembed.canonicalUrl.toLowerCase(), resolved);
+  }
+  return resolved;
+}
+
 export async function getTrackDetails(trackId: string): Promise<Track | null> {
   if (!trackId) return null;
   const cached = trackDetailCache.get(trackId);
@@ -465,6 +819,81 @@ export async function getTrackDetails(trackId: string): Promise<Track | null> {
     return json.data;
   } catch {
     return null;
+  }
+}
+
+export interface TrackLyricsResult {
+  syncedLyrics: LyricLine[];
+  lyrics: string[];
+  instrumental: boolean;
+  source: 'lrclib' | 'lyrics.ovh' | null;
+}
+
+const trackLyricsCache = new Map<string, TrackLyricsResult>();
+const trackLyricsInFlight = new Map<string, Promise<TrackLyricsResult>>();
+
+export async function getTrackLyrics(
+  track: Pick<Track, 'id' | 'title' | 'artist' | 'album' | 'duration'>
+): Promise<TrackLyricsResult> {
+  const empty: TrackLyricsResult = {
+    syncedLyrics: [],
+    lyrics: [],
+    instrumental: false,
+    source: null,
+  };
+  if (!track?.title) return empty;
+
+  const key = track.id || `${track.title}::${track.artist}`;
+  const cached = trackLyricsCache.get(key);
+  if (cached) return cached;
+
+  const existing = trackLyricsInFlight.get(key);
+  if (existing) return existing;
+
+  const qs = new URLSearchParams({
+    title: track.title,
+    artist: track.artist || '',
+  });
+  if (track.album) qs.set('album', track.album);
+  if (typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0) {
+    qs.set('duration', String(Math.round(track.duration)));
+  }
+
+  const promise = (async (): Promise<TrackLyricsResult> => {
+    try {
+      const json = await fetchJson<Partial<TrackLyricsResult>>(
+        `${SPOTIFY_API_BASE}/lyrics?${qs.toString()}`
+      );
+      const synced = Array.isArray(json?.syncedLyrics)
+        ? json.syncedLyrics.filter(
+            (l): l is LyricLine =>
+              Boolean(l && typeof l.timeSec === 'number' && typeof l.text === 'string' && l.text.trim())
+          )
+        : [];
+      const plain = Array.isArray(json?.lyrics)
+        ? json.lyrics.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+        : synced.map((l) => l.text);
+
+      const result: TrackLyricsResult = {
+        syncedLyrics: synced,
+        lyrics: plain,
+        instrumental: Boolean(json?.instrumental),
+        source: json?.source === 'lrclib' || json?.source === 'lyrics.ovh' ? json.source : null,
+      };
+      if (result.syncedLyrics.length > 0 || result.lyrics.length > 0 || result.instrumental) {
+        trackLyricsCache.set(key, result);
+      }
+      return result;
+    } catch {
+      return empty;
+    }
+  })();
+
+  trackLyricsInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    trackLyricsInFlight.delete(key);
   }
 }
 

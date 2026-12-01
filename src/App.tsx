@@ -16,14 +16,20 @@ import {
   getHomeCatalog,
   getPodcastCatalog,
   getTrackDetails,
+  getTrackLyrics,
   getArtistDetails,
   getAlbumDetails,
   getPlaylistDetails,
   getCachedTrackStreamCandidates,
+  hasOnlyPreviewCachedCandidates,
+  invalidateCachedTrackStream,
   resolveTrackStreamCandidates,
   warmTrackStreams,
+  prefetchTrackOnIntent,
+  clearIntentAudioPreload,
   DEFAULT_COVER_SVG,
 } from './services/musicApi';
+import { selectUpcomingQueueTracks } from './utils/searchWarmHelpers';
 import {
   listDownloadedTracks,
   getOfflineAudioUrl,
@@ -63,12 +69,30 @@ import {
   extractTimeRanges,
   pruneStallTimestamps,
 } from './utils/streamPrefetchBuffer';
+import { parseSpotifyLink } from './utils/spotifyLinkUtils';
+import {
+  isTruncatedFullStreamMetadata,
+  evaluatePrematureStreamEnd,
+  computeCandidateFailoverSeekTime,
+} from './utils/streamTruncationHelpers';
+import {
+  orderAndFilterStreamCandidates,
+  shouldSyncTrackCatalogDuration,
+} from './utils/streamCandidatePolicy';
 
 export default function App() {
-  // Navigation & View State
-  const [viewState, setViewState] = useState<ViewState>({
-    type: 'home',
-    filterTab: 'all',
+  // Navigation & View State (supports optional ?spotify=<url> deep-link)
+  const [viewState, setViewState] = useState<ViewState>(() => {
+    if (typeof window !== 'undefined') {
+      const spotifyParam = new URLSearchParams(window.location.search).get('spotify');
+      if (spotifyParam && parseSpotifyLink(spotifyParam)) {
+        return { type: 'search', searchQuery: spotifyParam };
+      }
+    }
+    return {
+      type: 'home',
+      filterTab: 'all',
+    };
   });
 
   // User Auth State
@@ -142,6 +166,7 @@ export default function App() {
   const [shuffleQueue, setShuffleQueue] = useState<number[]>([]);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
   const [usingSynthFallback, setUsingSynthFallback] = useState<boolean>(false);
+  const [isBuffering, setIsBuffering] = useState<boolean>(false);
 
   // UI Panels
   const [isRightDrawerOpen, setIsRightDrawerOpen] = useState<boolean>(false);
@@ -150,23 +175,33 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [soundPreset, setSoundPreset] = useState<SoundPresetId>('studio');
+  const [isLyricsLoading, setIsLyricsLoading] = useState<boolean>(false);
+  const [lyricsInstrumentalMap, setLyricsInstrumentalMap] = useState<Record<string, boolean>>({});
+  const [lyricsRetryNonce, setLyricsRetryNonce] = useState<number>(0);
+  const [activeAudioDuration, setActiveAudioDuration] = useState<number>(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const prefetchBufferRef = useRef<StreamPrefetchBuffer | null>(null);
   const playbackCandidatesRef = useRef<string[]>([]);
   const playbackCandidateIndexRef = useRef<number>(0);
+  const candidateAttemptGenRef = useRef<number>(0);
   const isPlayingRef = useRef<boolean>(isPlaying);
   const volumeRef = useRef<number>(volume);
   const soundPresetRef = useRef<SoundPresetId>(soundPreset);
   const usingSynthFallbackRef = useRef<boolean>(usingSynthFallback);
   const repeatModeRef = useRef<'off' | 'all' | 'one'>(repeatMode);
   const isOfflineModeRef = useRef<boolean>(isOfflineMode);
+  const downloadedTrackIdsRef = useRef<Set<string>>(new Set());
   const currentTrackIdRef = useRef<string | null>(null);
+  const currentTrackRef = useRef<Track | null>(null);
   const pendingSeekRef = useRef<number>(0);
   const sameUrlRetryUsedRef = useRef<boolean>(false);
+  const freshStreamRetryUsedRef = useRef<boolean>(false);
   const endedTrackIdRef = useRef<string | null>(null);
   const loadedMetadataTrackIdRef = useRef<string | null>(null);
+  const expectedTrackDurationRef = useRef<number>(0);
   const handleNextRef = useRef<() => void>(() => {});
+  const tryAdvanceCandidateRef = useRef<(savedTime: number) => void>(() => {});
   const evaluateStreamHealthRef = useRef<(forceRecoveryError?: boolean) => void>(() => {});
   const resetStreamHealthRef = useRef<() => void>(() => {});
 
@@ -199,6 +234,15 @@ export default function App() {
 
   const currentTrack = currentTrackList[currentTrackIndex] || catalogTracks[0] || null;
   currentTrackIdRef.current = currentTrack?.id || null;
+  currentTrackRef.current = currentTrack;
+
+  const activePlayerTrack = useMemo(() => {
+    if (!currentTrack) return null;
+    if (activeAudioDuration > 0 && activeAudioDuration !== currentTrack.duration) {
+      return { ...currentTrack, duration: activeAudioDuration };
+    }
+    return currentTrack;
+  }, [currentTrack, activeAudioDuration]);
 
   const recordPlayedTrack = useCallback((track: Track) => {
     setRecentlyPlayedTracks((prev) => [
@@ -232,7 +276,11 @@ export default function App() {
       });
 
       if (data.tracks.length > 0) {
-        warmTrackStreams(data.tracks.slice(0, 6));
+        const homeWarmPool = [
+          ...data.tracks.slice(0, 12),
+          ...(data.freshTracks || []).slice(0, 6),
+        ];
+        warmTrackStreams(homeWarmPool, { maxTotal: 18, batchSize: 6 });
         void resolveTrackStreamCandidates(data.tracks[0]);
         setCurrentTrackList((prev) => (prev.length === 0 ? data.tracks : prev));
         setLikedTrackIds((prev) => {
@@ -348,6 +396,7 @@ export default function App() {
     () => new Set(downloadedEntries.map((e) => e.id)),
     [downloadedEntries]
   );
+  downloadedTrackIdsRef.current = downloadedTrackIds;
 
   // Build Liked Songs playlist dynamically
   const likedPlaylist: Playlist = useMemo(() => {
@@ -384,48 +433,86 @@ export default function App() {
     [catalogArtists, podcastShows]
   );
 
-  // Enrich active track with synced lyrics & stream details when online
+  // Enrich active track with live synced lyrics & stream details when online
   useEffect(() => {
     let active = true;
     if (
       !currentTrack?.id ||
-      currentTrack.syncedLyrics ||
       isOfflineMode ||
       currentTrack.quality === 'Local File' ||
       currentTrack.quality === 'Spotify Podcast' ||
       currentTrack.streamUrl?.includes('type=episode')
     ) {
+      setIsLyricsLoading(false);
       return;
     }
 
-    getTrackDetails(currentTrack.id)
-      .then((details) => {
-        if (!active || !details) return;
-        setCurrentTrackList((prev) =>
-          prev.map((t) =>
-            t.id === details.id
-              ? {
-                  ...t,
-                  syncedLyrics: details.syncedLyrics,
-                  lyrics: details.lyrics || t.lyrics,
-                  dnaSummary: details.dnaSummary || t.dnaSummary,
-                  streamUrl: details.streamUrl || t.streamUrl,
-                  fallbackStreamUrl: details.fallbackStreamUrl || t.fallbackStreamUrl,
-                  duration:
-                    loadedMetadataTrackIdRef.current === details.id
-                      ? t.duration
-                      : details.duration || t.duration,
-                }
-              : t
-          )
-        );
-      })
-      .catch(() => {});
+    const trackId = currentTrack.id;
+    const needsLyrics =
+      !(currentTrack.syncedLyrics && currentTrack.syncedLyrics.length > 0) &&
+      !(currentTrack.lyrics && currentTrack.lyrics.length > 0);
+
+    if (needsLyrics) {
+      setIsLyricsLoading(true);
+      getTrackLyrics(currentTrack)
+        .then((res) => {
+          if (!active) return;
+          if (res.instrumental) {
+            setLyricsInstrumentalMap((prev) => ({ ...prev, [trackId]: true }));
+          }
+          if (res.syncedLyrics.length > 0 || res.lyrics.length > 0) {
+            setCurrentTrackList((prev) =>
+              prev.map((t) =>
+                t.id === trackId
+                  ? {
+                      ...t,
+                      syncedLyrics:
+                        res.syncedLyrics.length > 0 ? res.syncedLyrics : t.syncedLyrics,
+                      lyrics: res.lyrics.length > 0 ? res.lyrics : t.lyrics,
+                    }
+                  : t
+              )
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setIsLyricsLoading(false);
+        });
+    } else {
+      setIsLyricsLoading(false);
+    }
+
+    if (!currentTrack.syncedLyrics) {
+      getTrackDetails(trackId)
+        .then((details) => {
+          if (!active || !details) return;
+          setCurrentTrackList((prev) =>
+            prev.map((t) =>
+              t.id === details.id
+                ? {
+                    ...t,
+                    syncedLyrics: t.syncedLyrics || details.syncedLyrics,
+                    lyrics: t.lyrics || details.lyrics,
+                    dnaSummary: details.dnaSummary || t.dnaSummary,
+                    streamUrl: details.streamUrl || t.streamUrl,
+                    fallbackStreamUrl: details.fallbackStreamUrl || t.fallbackStreamUrl,
+                    duration:
+                      loadedMetadataTrackIdRef.current === details.id
+                        ? t.duration
+                        : details.duration || t.duration,
+                  }
+                : t
+            )
+          );
+        })
+        .catch(() => {});
+    }
 
     return () => {
       active = false;
     };
-  }, [currentTrack?.id, isOnline]);
+  }, [currentTrack?.id, isOfflineMode, lyricsRetryNonce]);
 
   // Close page-blocking overlays when navigating or typing in search
   useEffect(() => {
@@ -452,12 +539,17 @@ export default function App() {
     let hasReachedCanPlay = false;
     let lastProgressCheckAt = 0;
     let startupCheckTimer: number | null = null;
+    let startupWatchdogTimer: number | null = null;
     let prolongedStallTimer: number | null = null;
 
     const clearHealthTimers = () => {
       if (startupCheckTimer !== null) {
         window.clearTimeout(startupCheckTimer);
         startupCheckTimer = null;
+      }
+      if (startupWatchdogTimer !== null) {
+        window.clearTimeout(startupWatchdogTimer);
+        startupWatchdogTimer = null;
       }
       if (prolongedStallTimer !== null) {
         window.clearTimeout(prolongedStallTimer);
@@ -510,23 +602,44 @@ export default function App() {
       loadStartedAt = Date.now();
 
       if (audio.getAttribute('src')) {
+        if (isPlayingRef.current) {
+          setIsBuffering(true);
+        }
         startupCheckTimer = window.setTimeout(() => {
           startupCheckTimer = null;
           if (!hasReachedCanPlay && isPlayingRef.current) {
             evaluateAndPrefetchFallbacks(false);
           }
         }, STREAM_PREFETCH_DEFAULTS.slowStartupMs);
+
+        // Give local full-track stream resolvers (/gd, /sc) enough headroom (9.5s) to finish
+        // upstream resolution/stitching without prematurely failing over to 30s previews.
+        const currentSrcAttr = audio.getAttribute('src') || '';
+        const watchdogMs =
+          currentSrcAttr.startsWith('/api/spotify/stream/gd') ||
+          currentSrcAttr.startsWith('/api/spotify/stream/sc')
+            ? 9500
+            : 5500;
+        startupWatchdogTimer = window.setTimeout(() => {
+          startupWatchdogTimer = null;
+          if (!hasReachedCanPlay && isPlayingRef.current && audio.readyState < 2 && audio.getAttribute('src')) {
+            evaluateAndPrefetchFallbacks(true);
+            tryAdvanceCandidateRef.current(0);
+          }
+        }, watchdogMs);
       }
     };
 
     const onStreamReady = () => {
       hasReachedCanPlay = true;
       stallStartedAt = null;
+      setIsBuffering(false);
       clearHealthTimers();
     };
 
     const onStreamPlaying = () => {
       stallStartedAt = null;
+      setIsBuffering(false);
       if (prolongedStallTimer !== null) {
         window.clearTimeout(prolongedStallTimer);
         prolongedStallTimer = null;
@@ -535,6 +648,7 @@ export default function App() {
 
     const onStreamInstabilityEvent = () => {
       if (!audio.getAttribute('src') || !isPlayingRef.current) return;
+      setIsBuffering(true);
       const now = Date.now();
       stallTimestamps = [...pruneStallTimestamps(stallTimestamps, now), now];
       if (stallStartedAt === null) {
@@ -598,13 +712,21 @@ export default function App() {
     if (!audio || !currentTrack) return;
 
     let cancelled = false;
+    candidateAttemptGenRef.current += 1;
     playbackCandidatesRef.current = [];
     playbackCandidateIndexRef.current = 0;
     pendingSeekRef.current = 0;
     sameUrlRetryUsedRef.current = false;
+    freshStreamRetryUsedRef.current = false;
     endedTrackIdRef.current = null;
     loadedMetadataTrackIdRef.current = null;
+    expectedTrackDurationRef.current =
+      typeof currentTrack.duration === 'number' && Number.isFinite(currentTrack.duration)
+        ? currentTrack.duration
+        : 0;
+    setActiveAudioDuration(0);
     prefetchBufferRef.current?.reset();
+    clearIntentAudioPreload();
     resetStreamHealthRef.current();
     setUsingSynthFallback(false);
     soundEngine.stop();
@@ -619,81 +741,123 @@ export default function App() {
       const list = playbackCandidatesRef.current;
       const src = list[idx];
       if (!src) {
-        setUsingSynthFallback(true);
+        setIsBuffering(false);
+        if (isOfflineModeRef.current) {
+          setUsingSynthFallback(true);
+        } else {
+          setIsPlaying(false);
+        }
         return;
       }
+      const attemptGen = ++candidateAttemptGenRef.current;
       playbackCandidateIndexRef.current = idx;
+      setActiveAudioDuration(0);
       prefetchBufferRef.current?.releaseUrl(src);
       audio.src = src;
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore if metadata not yet loaded
+      }
+      setCurrentTime(0);
       audio.volume = volumeRef.current;
       if (isPlayingRef.current) {
+        setIsBuffering(true);
         audioEnhancer.attachAudioElement(audio);
         audioEnhancer.setPreset(soundPresetRef.current);
         audio.play().catch((err) => {
-          if (cancelled || err?.name === 'AbortError') return;
+          if (
+            cancelled ||
+            err?.name === 'AbortError' ||
+            candidateAttemptGenRef.current !== attemptGen
+          ) {
+            return;
+          }
           evaluateStreamHealthRef.current(true);
           if (idx + 1 < list.length) {
             tryCandidateAt(idx + 1);
           } else {
-            setUsingSynthFallback(true);
+            tryAdvanceCandidateRef.current(0);
           }
         });
       }
     };
 
     const startPlaybackFlow = async () => {
-      // 1. Check local IndexedDB offline download first (works even without internet)
-      const offlineBlobUrl = await getOfflineAudioUrl(currentTrack.id);
-      if (cancelled) return;
-      if (offlineBlobUrl) {
-        playbackCandidatesRef.current = [offlineBlobUrl];
-        tryCandidateAt(0);
-        return;
+      // 1. Check local IndexedDB offline download ONLY if known downloaded or offline
+      //    (skips unnecessary IndexedDB round-trip on every online track click)
+      if (downloadedTrackIdsRef.current.has(currentTrack.id) || isOfflineModeRef.current) {
+        const offlineBlobUrl = await getOfflineAudioUrl(currentTrack.id);
+        if (cancelled) return;
+        if (offlineBlobUrl) {
+          playbackCandidatesRef.current = [offlineBlobUrl];
+          tryCandidateAt(0);
+          return;
+        }
       }
 
       // 2. If strictly offline, skip network candidate calls cleanly
       if (isOfflineMode) {
-        const cachedOnly = getCachedTrackStreamCandidates(currentTrack.id);
+        const cachedOnly = getCachedTrackStreamCandidates(currentTrack.id, {
+          expectedDurationSec: currentTrack.duration,
+          allowPreviewOnly: true,
+        });
         playbackCandidatesRef.current = cachedOnly;
         if (cachedOnly.length > 0) {
           tryCandidateAt(0);
         } else {
+          setIsBuffering(false);
           setUsingSynthFallback(true);
         }
         return;
       }
 
-      // 3. Fall back to online cached or resolved streaming candidates
-      const cachedList = getCachedTrackStreamCandidates(currentTrack.id);
+      // 3. Use online cached candidates ONLY if they are fresh and contain a full-length stream
+      //    (for >=60s tracks); otherwise resolve fresh full-length candidates first.
+      const cachedList = getCachedTrackStreamCandidates(currentTrack.id, {
+        expectedDurationSec: currentTrack.duration,
+        allowPreviewOnly: false,
+      });
       if (cachedList.length > 0) {
         playbackCandidatesRef.current = cachedList;
         tryCandidateAt(0);
         return;
       }
 
-      const resolvedList = await resolveTrackStreamCandidates(currentTrack).catch(() => []);
+      if (isPlayingRef.current) {
+        setIsBuffering(true);
+      }
+      const needsPreviewUpgrade = hasOnlyPreviewCachedCandidates(currentTrack.id);
+      const resolvedList = await resolveTrackStreamCandidates(currentTrack, {
+        forceRefresh: needsPreviewUpgrade,
+      }).catch(() => []);
       if (cancelled) return;
-      const fallbackList = Array.from(
-        new Set(
-          [
-            ...resolvedList,
-            currentTrack.streamUrl,
-            currentTrack.fallbackStreamUrl,
-          ].filter((u): u is string => Boolean(u))
-        )
-      );
+      const fallbackList = orderAndFilterStreamCandidates([
+        ...resolvedList,
+        currentTrack.streamUrl,
+        currentTrack.fallbackStreamUrl,
+      ]);
       playbackCandidatesRef.current = fallbackList;
       if (fallbackList.length > 0) {
         tryCandidateAt(0);
       } else {
-        setUsingSynthFallback(true);
+        setIsBuffering(false);
+        setIsPlaying(false);
       }
     };
 
     void startPlaybackFlow();
 
+    if (!isOfflineMode) {
+      const upcoming = selectUpcomingQueueTracks(currentTrackList, currentTrackIndex, 4);
+      if (upcoming.length > 0) {
+        warmTrackStreams(upcoming, { maxTotal: 4, batchSize: 4 });
+      }
+    }
+
     return () => {
       cancelled = true;
+      candidateAttemptGenRef.current += 1;
     };
   }, [currentTrack?.id]);
 
@@ -703,6 +867,7 @@ export default function App() {
     if (!audio || !currentTrack) return;
 
     if (usingSynthFallback) {
+      setIsBuffering(false);
       if (isPlaying) {
         soundEngine.playTrack(currentTrack.id);
       } else {
@@ -715,13 +880,18 @@ export default function App() {
       audioEnhancer.attachAudioElement(audio);
       audioEnhancer.setPreset(soundPresetRef.current);
       if (audio.paused && audio.getAttribute('src')) {
+        if (audio.readyState < 3) {
+          setIsBuffering(true);
+        }
+        const attemptGen = candidateAttemptGenRef.current;
         audio.play().catch((err) => {
-          if (err?.name !== 'AbortError') {
-            setUsingSynthFallback(true);
+          if (err?.name !== 'AbortError' && candidateAttemptGenRef.current === attemptGen) {
+            tryAdvanceCandidateRef.current(0);
           }
         });
       }
     } else {
+      setIsBuffering(false);
       audio.pause();
       soundEngine.stop();
     }
@@ -788,41 +958,107 @@ export default function App() {
       const list = playbackCandidatesRef.current;
       const nextCandidateIdx = playbackCandidateIndexRef.current + 1;
       if (nextCandidateIdx < list.length) {
+        const attemptGen = ++candidateAttemptGenRef.current;
         sameUrlRetryUsedRef.current = false;
-        pendingSeekRef.current = savedTime > 4 ? savedTime : 0;
         playbackCandidateIndexRef.current = nextCandidateIdx;
+        setActiveAudioDuration(0);
         const promotedUrl = list[nextCandidateIdx];
+        pendingSeekRef.current = computeCandidateFailoverSeekTime(savedTime, promotedUrl);
         prefetchBufferRef.current?.releaseUrl(promotedUrl);
         audio.src = promotedUrl;
         // Keep the next two fallback candidates pre-loaded after failover
         evaluateStreamHealthRef.current(true);
         if (isPlayingRef.current) {
           audio.play().catch((err) => {
-            if (err?.name !== 'AbortError') {
+            if (err?.name !== 'AbortError' && candidateAttemptGenRef.current === attemptGen) {
               tryAdvanceCandidate(savedTime);
             }
           });
         }
-      } else {
+      } else if (!isOfflineModeRef.current && !freshStreamRetryUsedRef.current && currentTrackRef.current) {
+        // Evict stale cached stream candidates and try one fresh resolution before giving up
+        const failedTrack = currentTrackRef.current;
+        const failedTrackId = failedTrack.id;
+        const triedSet = new Set(list);
+        candidateAttemptGenRef.current += 1;
+        freshStreamRetryUsedRef.current = true;
+        invalidateCachedTrackStream(failedTrackId);
+        void resolveTrackStreamCandidates(failedTrack, { forceRefresh: true })
+          .then((freshList) => {
+            if (currentTrackIdRef.current !== failedTrackId) return;
+            const novel = orderAndFilterStreamCandidates(freshList).filter((u) => !triedSet.has(u));
+            if (novel.length > 0) {
+              const startIdx = playbackCandidatesRef.current.length;
+              playbackCandidatesRef.current = [...playbackCandidatesRef.current, ...novel];
+              playbackCandidateIndexRef.current = startIdx - 1;
+              tryAdvanceCandidate(savedTime);
+            } else {
+              setIsPlaying(false);
+            }
+          })
+          .catch(() => {
+            if (currentTrackIdRef.current === failedTrackId) {
+              setIsPlaying(false);
+            }
+          });
+      } else if (isOfflineModeRef.current) {
         setUsingSynthFallback(true);
+      } else {
+        setIsPlaying(false);
       }
     };
 
-    const onLoadedMetadata = () => {
+    tryAdvanceCandidateRef.current = tryAdvanceCandidate;
+
+    const syncAudioDurationMetadata = () => {
       const actualDur = Number.isFinite(audio.duration) && audio.duration > 1
         ? Math.round(audio.duration)
         : 0;
       const tid = currentTrackIdRef.current;
+      const activeSrc = audio.getAttribute('src');
+
+      // If an allegedly full-length stream (GD Studio / SoundCloud / Saavn) delivers truncated metadata
+      // (e.g. 10s-90s on a 3-4 minute song), reject and recover immediately instead of playing half a song.
+      if (
+        actualDur > 0 &&
+        activeSrc &&
+        isTruncatedFullStreamMetadata(actualDur, expectedTrackDurationRef.current, activeSrc)
+      ) {
+        evaluateStreamHealthRef.current(true);
+        if (!sameUrlRetryUsedRef.current) {
+          const attemptGen = ++candidateAttemptGenRef.current;
+          sameUrlRetryUsedRef.current = true;
+          const sep = activeSrc.includes('?') ? '&' : '?';
+          audio.src = `${activeSrc}${sep}_retry=${Date.now()}`;
+          audio.load();
+          if (isPlayingRef.current) {
+            audio.play().catch((err) => {
+              if (err?.name !== 'AbortError' && candidateAttemptGenRef.current === attemptGen) {
+                tryAdvanceCandidate(0);
+              }
+            });
+          }
+          return;
+        }
+        if (tid) {
+          invalidateCachedTrackStream(tid);
+        }
+        tryAdvanceCandidate(0);
+        return;
+      }
 
       if (actualDur > 0 && tid) {
         loadedMetadataTrackIdRef.current = tid;
-        setCurrentTrackList((prev) =>
-          prev.map((t) =>
-            t.id === tid && Math.abs(t.duration - actualDur) >= 2
-              ? { ...t, duration: actualDur }
-              : t
-          )
-        );
+        setActiveAudioDuration(actualDur);
+        if (shouldSyncTrackCatalogDuration(actualDur, expectedTrackDurationRef.current, activeSrc)) {
+          setCurrentTrackList((prev) =>
+            prev.map((t) =>
+              t.id === tid && Math.abs(t.duration - actualDur) >= 2
+                ? { ...t, duration: actualDur }
+                : t
+            )
+          );
+        }
       }
 
       if (pendingSeekRef.current > 0) {
@@ -839,6 +1075,14 @@ export default function App() {
       }
     };
 
+    const onLoadedMetadata = () => {
+      syncAudioDurationMetadata();
+    };
+
+    const onDurationChange = () => {
+      syncAudioDurationMetadata();
+    };
+
     const onTimeUpdate = () => {
       if (!usingSynthFallbackRef.current) {
         setCurrentTime(Math.floor(audio.currentTime));
@@ -848,28 +1092,42 @@ export default function App() {
     const onEnded = () => {
       const dur = audio.duration;
       const cur = audio.currentTime;
-      // Recover if a remote stream ended abnormally early mid-file
-      if (
-        Number.isFinite(dur) &&
-        dur > 25 &&
-        cur > 4 &&
-        cur < dur - 3 &&
-        !sameUrlRetryUsedRef.current &&
-        audio.getAttribute('src')
-      ) {
+      const activeSrc = audio.getAttribute('src');
+
+      const endDecision = evaluatePrematureStreamEnd({
+        currentTimeSec: cur,
+        audioDurationSec: dur,
+        expectedDurationSec: expectedTrackDurationRef.current,
+        activeUrl: activeSrc,
+      });
+
+      // Recover if a full-length remote stream ended abnormally early mid-file or half-fetched
+      if (endDecision === 'recover-premature-end' && activeSrc) {
         const savedTime = Math.floor(cur);
-        sameUrlRetryUsedRef.current = true;
-        pendingSeekRef.current = savedTime;
-        evaluateStreamHealthRef.current(true);
-        audio.load();
-        if (isPlayingRef.current) {
-          audio.play().catch((err) => {
-            if (err?.name !== 'AbortError') {
-              tryAdvanceCandidate(savedTime);
-            }
-          });
+        if (!sameUrlRetryUsedRef.current) {
+          const attemptGen = ++candidateAttemptGenRef.current;
+          sameUrlRetryUsedRef.current = true;
+          pendingSeekRef.current = savedTime;
+          evaluateStreamHealthRef.current(true);
+          audio.load();
+          if (isPlayingRef.current) {
+            audio.play().catch((err) => {
+              if (err?.name !== 'AbortError' && candidateAttemptGenRef.current === attemptGen) {
+                tryAdvanceCandidate(savedTime);
+              }
+            });
+          }
+          return;
         }
-        return;
+
+        const hasMoreCandidates =
+          playbackCandidateIndexRef.current + 1 < playbackCandidatesRef.current.length ||
+          (!isOfflineModeRef.current && !freshStreamRetryUsedRef.current);
+        if (hasMoreCandidates) {
+          evaluateStreamHealthRef.current(true);
+          tryAdvanceCandidate(savedTime);
+          return;
+        }
       }
 
       const tid = currentTrackIdRef.current;
@@ -897,13 +1155,14 @@ export default function App() {
       evaluateStreamHealthRef.current(true);
 
       if (savedTime > 4 && !sameUrlRetryUsedRef.current) {
+        const attemptGen = ++candidateAttemptGenRef.current;
         sameUrlRetryUsedRef.current = true;
         pendingSeekRef.current = savedTime;
         audio.src = currentSrc;
         audio.load();
         if (isPlayingRef.current) {
           audio.play().catch((err) => {
-            if (err?.name !== 'AbortError') {
+            if (err?.name !== 'AbortError' && candidateAttemptGenRef.current === attemptGen) {
               tryAdvanceCandidate(savedTime);
             }
           });
@@ -915,12 +1174,14 @@ export default function App() {
     };
 
     audio.addEventListener('loadedmetadata', onLoadedMetadata);
+    audio.addEventListener('durationchange', onDurationChange);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('error', onError);
 
     return () => {
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
+      audio.removeEventListener('durationchange', onDurationChange);
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
@@ -1219,12 +1480,18 @@ export default function App() {
       : 0;
   const nextTrack = currentTrackList[nextTrackIndex] || null;
 
-  // Pre-resolve the upcoming track stream so Skip Next starts immediately
+  // Pre-resolve and warm the upcoming track stream so Skip Next starts instantly
   useEffect(() => {
-    if (nextTrack && !isOfflineMode && nextTrack.quality !== 'Local File') {
-      void resolveTrackStreamCandidates(nextTrack);
+    if (!nextTrack || isOfflineMode || nextTrack.quality === 'Local File') {
+      return;
     }
-  }, [nextTrack?.id, isOfflineMode]);
+    void resolveTrackStreamCandidates(nextTrack);
+    if (!isPlaying) return;
+    const warmTimer = window.setTimeout(() => {
+      prefetchTrackOnIntent(nextTrack);
+    }, 1200);
+    return () => window.clearTimeout(warmTimer);
+  }, [nextTrack?.id, isOfflineMode, isPlaying]);
 
   const offlineStatus = useMemo(
     () => getOfflineStatusSummary(isOnline, isManualOffline, downloadedEntries.length),
@@ -1274,7 +1541,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex flex-col h-[100dvh] w-screen overflow-hidden bg-[#0D1113] text-[#F5F6F5]">
+    <div className="flex flex-col h-[100dvh] w-screen overflow-hidden bg-[#090C0E] text-[#F4F6F7]">
       {/* Upper Shell: Full-Height Sidebar + Right Workspace (Header + Content + Drawer) */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Sidebar
@@ -1290,7 +1557,37 @@ export default function App() {
           isOfflineMode={isOfflineMode}
         />
 
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#090C0E]">
+          {/* Subtle Ambient Studio Glow Wash */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[360px] overflow-hidden z-0"
+          >
+            {currentTrack?.coverUrl ? (
+              <img
+                src={currentTrack.coverUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-125 blur-[110px] opacity-[0.14] saturate-150 transition-opacity duration-700"
+              />
+            ) : (
+              <div
+                className="w-full h-full opacity-50"
+                style={{
+                  background:
+                    'radial-gradient(ellipse 70% 80% at 30% 0%, rgba(72,217,144,0.09) 0%, transparent 70%)',
+                }}
+              />
+            )}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(9,12,14,0.35) 0%, rgba(9,12,14,0.88) 65%, #090C0E 100%)',
+              }}
+            />
+          </div>
+
           <Header
             viewState={viewState}
             setViewState={setViewState}
@@ -1310,19 +1607,19 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className="px-4 sm:px-8 py-2 bg-[#131C1A] border-b border-[#48D990]/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+              className="relative z-10 px-4 sm:px-8 py-2 bg-[#101917]/90 backdrop-blur-md border-b border-[#48D990]/25 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <WifiOff className="w-3.5 h-3.5 text-[#48D990] shrink-0" />
-                <span className="font-semibold text-[#F5F6F5]">{offlineStatus.headline}</span>
-                <span className="text-[#A5ADB0] hidden sm:inline">· {offlineStatus.subtext}</span>
+                <span className="font-semibold text-[#F4F6F7]">{offlineStatus.headline}</span>
+                <span className="text-[#98A4AA] hidden sm:inline">· {offlineStatus.subtext}</span>
               </div>
               <div className="flex items-center gap-2">
                 {viewState.type !== 'downloads' && (
                   <button
                     type="button"
                     onClick={() => setViewState({ type: 'downloads' })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#0D1113] font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#48D990] hover:bg-[#65E4A4] text-[#090C0E] font-semibold transition-colors cursor-pointer"
                   >
                     <HardDriveDownload className="w-3 h-3" />
                     <span>Offline Studio</span>
@@ -1332,7 +1629,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleToggleManualOffline}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#181E21] hover:bg-[#20272A] border border-white/[0.1] text-[#F5F6F5] font-medium transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-[#F4F6F7] font-medium transition-colors cursor-pointer"
                   >
                     <Wifi className="w-3 h-3 text-[#48D990]" />
                     <span>Go Online</span>
@@ -1342,7 +1639,7 @@ export default function App() {
             </div>
           )}
 
-          <div className="flex-1 flex min-h-0 overflow-hidden relative">
+          <div className="relative z-10 flex-1 flex min-h-0 overflow-hidden">
             <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
               {viewState.type === 'home' && (
                 <HomeFeed
@@ -1427,6 +1724,7 @@ export default function App() {
                   likedTrackIds={likedTrackIds}
                   onToggleTrackLike={handleToggleLike}
                   setViewState={setViewState}
+                  isOfflineMode={isOfflineMode}
                 />
               )}
 
@@ -1472,6 +1770,9 @@ export default function App() {
                   currentTrack={currentTrack}
                   currentTime={currentTime}
                   onSeek={handleSeek}
+                  isLoading={isLyricsLoading}
+                  isInstrumental={Boolean(currentTrack && lyricsInstrumentalMap[currentTrack.id])}
+                  onRetry={() => setLyricsRetryNonce((n) => n + 1)}
                   onClose={() => setIsLyricsOpen(false)}
                 />
               )}
@@ -1499,8 +1800,10 @@ export default function App() {
 
       {/* Persistent Bottom Audio Player */}
       <PlayerControls
-        currentTrack={currentTrack}
+        currentTrack={activePlayerTrack}
         isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        isSynthFallback={usingSynthFallback}
         onPlayPause={handlePlayPause}
         onNext={handleNext}
         onPrevious={handlePrevious}
@@ -1543,10 +1846,10 @@ export default function App() {
       />
 
       {/* Expanded Full Player Card */}
-      {currentTrack && (
+      {activePlayerTrack && currentTrack && (
         <FullPlayerCard
           isOpen={isFullPlayerOpen}
-          currentTrack={currentTrack}
+          currentTrack={activePlayerTrack}
           trackList={currentTrackList}
           isPlaying={isPlaying}
           onPlayPause={handlePlayPause}
@@ -1579,6 +1882,9 @@ export default function App() {
           downloadProgress={downloadingProgress[currentTrack.id]}
           onDownloadTrack={() => handleDownloadTrack(currentTrack)}
           onOpenDownloads={() => setViewState({ type: 'downloads' })}
+          isLyricsLoading={isLyricsLoading}
+          isLyricsInstrumental={Boolean(lyricsInstrumentalMap[currentTrack.id])}
+          onRetryLyrics={() => setLyricsRetryNonce((n) => n + 1)}
           onClose={() => setIsFullPlayerOpen(false)}
         />
       )}
